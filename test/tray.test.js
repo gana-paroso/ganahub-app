@@ -7,7 +7,7 @@ const { attachTray } = require('../src/tray');
 function fakes() {
   const log = [];
   const app = Object.assign(new EventEmitter(), { quit: () => { log.push('quit'); app.emit('before-quit'); } });
-  const win = Object.assign(new EventEmitter(), { minimized: false, isMinimized() { return this.minimized; }, restore() { this.minimized = false; log.push('restore'); }, show: () => log.push('show'), hide: () => log.push('hide'), focus: () => log.push('focus') });
+  const win = Object.assign(new EventEmitter(), { minimized: false, visible: true, isMinimized() { return this.minimized; }, isVisible() { return this.visible; }, restore() { this.minimized = false; log.push('restore'); }, show() { this.visible = true; log.push('show'); }, hide() { this.visible = false; log.push('hide'); }, focus: () => log.push('focus') });
   class Tray extends EventEmitter {
     constructor(img) { super(); this.img = img; Tray.last = this; }
     setToolTip(t) { this.tip = t; }
@@ -49,15 +49,16 @@ test('Windows 로그오프·종료(session-end) 중에는 창을 붙잡지 않�
   assert.strictEqual(close(win), false);
 });
 
-test('트레이 아이콘: 설명, 메뉴(열기·종료), 클릭과 더블클릭으로 창 열기', () => {
+test('트레이 아이콘: 설명, 메뉴(열기·종료), 클릭으로 창 열기 (이미 보이면 show 를 다시 부르지 않음)', () => {
   const { win, log, deps, Tray } = fakes();
   attachTray(deps, win, 'C:/app/icon.ico');
   const t = Tray.last;
   assert.deepStrictEqual([t.tip, t.img], ['GanaHub', '이미지:C:/app/icon.ico']);
   assert.deepStrictEqual(t.menu.map(m => m.label || m.type), ['열기', 'separator', '종료']);
-  t.emit('click'); t.emit('double-click');
-  assert.deepStrictEqual(log, ['show', 'focus', 'show', 'focus']);
-  log.length = 0;
+  win.hide(); log.length = 0;
+  t.emit('click'); t.emit('click');
+  assert.deepStrictEqual(log, ['show', 'focus', 'focus']);
+  win.hide(); log.length = 0;
   t.menu[0].click();
   assert.deepStrictEqual(log, ['show', 'focus']);
 });
@@ -67,5 +68,5 @@ test('최소화된 창은 복원한 뒤 앞으로 가져온다 (두 번째 실�
   const { show } = attachTray(deps, win, 'icon.ico');
   win.minimized = true;
   show();
-  assert.deepStrictEqual(log, ['restore', 'show', 'focus']);
+  assert.deepStrictEqual(log, ['restore', 'focus']);
 });

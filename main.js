@@ -28,7 +28,8 @@ const connections = createConnections(store);
 const ide = createIde(store);
 const works = createWorks(store, settings);
 
-if (!app.requestSingleInstanceLock()) app.quit(); // 같은 설정 파일을 두 앱이 동시에 쓰지 않도록 하나만 허용
+const gotLock = app.requestSingleInstanceLock(); // 같은 설정 파일을 두 앱이 동시에 쓰지 않도록 하나만 허용
+if (!gotLock) app.quit(); // 두 번째 프로세스는 아래 ready 에서 창을 만들지 않고 바로 끝낸다 (만들면 창이 잠깐 떴다 사라진다)
 
 let win, trayUi; // trayUi 는 트레이 아이콘이 사라지지 않게 붙들어 둔다
 function createWindow() {
@@ -47,6 +48,7 @@ function createWindow() {
 
 app.on('second-instance', () => trayUi?.show()); // 또 실행하면 트레이에 숨은 창을 다시 보여 준다
 app.whenReady().then(() => {
+  if (!gotLock) return;
   try { store.backupOnce(); } catch (e) { console.error('설정 백업 실패:', e.message); } // 구 앱으로 되돌릴 때 쓰는 최초 사본
   createWindow();
   updater.init(s => win?.webContents.send('update', s));

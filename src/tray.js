@@ -15,15 +15,14 @@ function attachTray({ app, Tray, Menu, nativeImage }, win, iconPath) {
   /** 숨겨졌거나 최소화된 창을 앞으로 가져온다. */
   const show = () => {
     if (win.isMinimized()) win.restore();
-    win.show();
+    if (!win.isVisible()) win.show(); // 이미 보이는 창에 show 를 또 부르면 깜빡임이 생긴다
     win.focus();
   };
 
   const tray = new Tray(nativeImage.createFromPath(iconPath));
   tray.setToolTip('GanaHub');
   tray.setContextMenu(Menu.buildFromTemplate([{ label: '열기', click: show }, { type: 'separator' }, { label: '종료', click: () => app.quit() }]));
-  tray.on('click', show);
-  tray.on('double-click', show);
+  tray.on('click', show); // 더블클릭도 첫 클릭에서 이미 열리므로 double-click 은 따로 받지 않는다
   return { show, tray };
 }
 
