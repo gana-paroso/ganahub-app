@@ -1,4 +1,4 @@
-// IDE 관리 > 빌드&배포의 Jenkins 기능: 최근 빌드 내역, 빌드 상세(로그·변경 파일), 지금 빌드하기.
+// IDE 관리 > 빌드&배포의 Jenkins 기능: 최근 빌드 내역, 진행 상태(대기열·진행 중 로그), 빌드 상세(로그·변경 파일), 지금 빌드하기.
 // c = { url, user, token }. 실패는 사용자에게 보여줄 메시지를 담은 예외로 던진다.
 const TIMEOUT = 10000;
 const MAX_LOG = 20000;
@@ -26,20 +26,58 @@ function check(res, what) {
 /** 구버전 Jenkins 의 changeSet(단일)과 파이프라인의 changeSets(다중)를 하나의 항목 목록으로 합친다. */
 const changeItems = o => (o.changeSets || (o.changeSet ? [o.changeSet] : [])).flatMap(cs => cs.items || []);
 
+const BUILD_TREE = limit => `builds[number,result,timestamp,duration,estimatedDuration,building,actions[causes[shortDescription]],changeSets[items[msg]],changeSet[items[msg]]]{0,${limit}}`;
+
+/** Job 의 최근 빌드 응답(builds 배열 원본)과 서버 시각(응답의 Date 헤더, 없으면 0)을 읽는다. */
+async function fetchBuilds(c, job, limit) {
+  const res = await call(c, `/job/${jobPath(job)}/api/json?${new URLSearchParams({ tree: BUILD_TREE(limit) })}`);
+  check(res, `Job '${job}'`);
+  return { raw: (await res.json()).builds || [], serverNow: Date.parse(res.headers.get('date') || '') || 0 };
+}
+
+const toBuild = b => {
+  const causes = (b.actions || []).flatMap(a => a.causes || []);
+  return {
+    number: b.number, result: b.result, building: !!b.building,
+    resultLabel: b.building ? '진행 중' : RESULT[b.result] || b.result || '-',
+    timestamp: b.timestamp || 0, duration: b.duration || 0, estimate: b.estimatedDuration > 0 ? b.estimatedDuration : 0,
+    cause: causes[0]?.shortDescription || '', commitMessage: changeItems(b)[0]?.msg || ''
+  };
+};
+
 /** 지정한 Job 의 최근 빌드(최신순). 트리거 주체와 첫 커밋 메시지도 함께 가져온다. */
 async function recentBuilds(c, job, limit = 10) {
-  const tree = `builds[number,result,timestamp,duration,building,actions[causes[shortDescription]],changeSets[items[msg]],changeSet[items[msg]]]{0,${limit}}`;
-  const res = await call(c, `/job/${jobPath(job)}/api/json?${new URLSearchParams({ tree })}`);
-  check(res, `Job '${job}'`);
-  return ((await res.json()).builds || []).map(b => {
-    const causes = (b.actions || []).flatMap(a => a.causes || []);
-    return {
-      number: b.number, result: b.result, building: !!b.building,
-      resultLabel: b.building ? '진행 중' : RESULT[b.result] || b.result || '-',
-      timestamp: b.timestamp || 0, duration: b.duration || 0,
-      cause: causes[0]?.shortDescription || '', commitMessage: changeItems(b)[0]?.msg || ''
-    };
-  });
+  return (await fetchBuilds(c, job, limit)).raw.map(toBuild);
+}
+
+/**
+ * 진행 상태 확인용: 최근 빌드, 이 Job 의 대기열(아직 시작하지 않은 빌드), 서버 시각을 한 번에 가져온다.
+ * 대기열 조회는 권한이 없거나 실패해도 빌드 이력은 그대로 돌려준다.
+ */
+async function jobStatus(c, job, limit = 10) {
+  const { raw, serverNow } = await fetchBuilds(c, job, limit);
+  let queue = [];
+  try {
+    const res = await call(c, `/queue/api/json?${new URLSearchParams({ tree: 'items[id,why,inQueueSince,task[name,url]]' })}`);
+    if (res.ok) {
+      const want = decodeURIComponent(`/job/${jobPath(job)}/`);
+      queue = ((await res.json()).items || [])
+        .filter(i => { try { return decodeURIComponent(new URL(i.task?.url || '').pathname).endsWith(want); } catch { return false; } })
+        .map(i => ({ id: i.id, why: i.why || '', since: i.inQueueSince || 0 }));
+    }
+  } catch { /* 대기열을 못 읽어도 이력은 보여 준다 */ }
+  return { builds: raw.map(toBuild), queue, serverNow };
+}
+
+/** 진행 중인 빌드의 콘솔 로그를 start(바이트 위치)부터 이어서 받는다. 반환: { text, size(다음 시작 위치), more(아직 진행 중이면 true) } */
+async function logSince(c, job, number, start = 0) {
+  const n = Number(number);
+  if (!Number.isInteger(n) || n < 1) throw new Error('빌드 번호가 올바르지 않습니다');
+  const from = Math.max(0, Math.floor(Number(start)) || 0);
+  const res = await call(c, `/job/${jobPath(job)}/${n}/logText/progressiveText?start=${from}`);
+  check(res, `빌드 #${n}`);
+  const text = await res.text();
+  return { text, size: Number(res.headers.get('x-text-size')) || from + Buffer.byteLength(text), more: res.headers.get('x-more-data') === 'true' };
 }
 
 /** 한 빌드의 콘솔 로그(너무 길면 끝부분만)와 변경된 파일 목록. */
@@ -73,4 +111,4 @@ async function triggerBuild(c, job) {
   throw new Error(`빌드 요청 실패 (상태 코드 ${res.status})`);
 }
 
-module.exports = { recentBuilds, buildDetail, triggerBuild, jobPath };
+module.exports = { recentBuilds, jobStatus, logSince, buildDetail, triggerBuild, jobPath };

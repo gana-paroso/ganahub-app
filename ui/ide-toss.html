@@ -160,16 +160,30 @@ function fileTree(files) {
   const sum = ["add", "edit", "delete"].map(t => [t, files.filter(f => f.editType === t).length]).filter(x => x[1]).map(([t, n]) => `${editLabel(t)} ${n}`).join(" · ");
   return `<div class="tree-bar"><span>파일 ${files.length}개${sum ? ` · ${sum}` : ""}</span><span class="t-acts"><button class="btn btn-sm" type="button" data-a="texp">모두 펼치기</button><button class="btn btn-sm" type="button" data-a="tcol">모두 접기</button></span></div><div class="ftree">${list(root)}</div>`;
 }
+/** 빌드 이력 줄들: 요청됨 → 대기 중(대기열) → 진행 중(경과 시간·진행 막대) → 완료(성공·실패 등). 흐르는 시간은 data-since 를 1초마다 고쳐 쓴다. */
+function jenRows() {
+  const sk = J.skew || 0, now = Date.now(), el = ms => span(Math.max(0, ms)), rows = [];
+  const cls = x => (x.building ? "M" : x.result === "SUCCESS" ? "A" : x.result === "FAILURE" ? "D" : "M");
+  for (const r of J.pending || []) rows.push(`<div class="jb q"><b>요청됨</b><i class="fs run"><i class="spin sm"></i>전송 완료</i><span class="t-sub">Jenkins가 받는 중 · <em data-since="${r.at + sk}">${el(now - r.at)}</em></span></div>`);
+  for (const q of J.queue || []) rows.push(`<div class="jb q"><b>대기 중</b><i class="fs run"><i class="spin sm"></i>대기열</i><span class="t-sub">${esc(q.why || "시작을 기다리는 중")} · <em data-since="${q.since}">${el(now + sk - q.since)}</em></span></div>`);
+  for (const x of J.builds) {
+    const on = x.number === J.sel ? " on" : "";
+    if (!x.building) { rows.push(`<button type="button" class="jb${on}" data-b="${x.number}"><b class="num">#${x.number}</b><i class="fs ${cls(x)}">${esc(x.resultLabel)}</i><span class="t-sub num">${when(x.timestamp)}</span></button>`); continue; }
+    const ms = now + sk - x.timestamp, pct = x.estimate ? Math.min(95, ms / x.estimate * 100) : 0;
+    rows.push(`<button type="button" class="jb run${on}" data-b="${x.number}"><b class="num">#${x.number}</b><i class="fs run"><i class="spin sm"></i>진행 중</i><span class="t-sub num">${when(x.timestamp)} · <em data-since="${x.timestamp}" data-est="${x.estimate}">${el(ms)}</em></span>${x.estimate ? `<span class="pbar"><i style="width:${pct}%"></i></span>` : `<span class="pbar ind"><i></i></span>`}</button>`);
+  }
+  return rows.length ? rows.join("") : '<div class="t-empty">빌드 이력이 없어요.</div>';
+}
 function jenPanel(p) {
   if (!p.jen || !p.job) return `<section class="t-card"><div class="t-empty">Jenkins 연결 정보가 등록되어 있지 않아요.<br>수정에서 Jenkins 연결과 Job명을 등록해 주세요.<br><button class="btn" type="button" data-a="edit">수정으로 이동</button></div></section>`;
   if (!J || J.loading) return `<section class="t-card"><div class="loading" role="status" style="padding:16px 20px"><div class="bar"><i></i></div><p class="field-msg" style="margin-top:12px">빌드 이력을 불러오고 있어요…</p></div></section>`;
   if (J.error) return `<section class="t-card"><div class="t-empty">${esc(J.error)}<br><button class="btn" type="button" data-a="jreload">다시 시도</button></div></section>`;
   const url = (OPT.jenkins.find(x => x.id === p.jen) || {}).url || "", b = J.builds.find(x => x.number === J.sel), d = J.detail;
-  const cls = x => (x.building ? "M" : x.result === "SUCCESS" ? "A" : x.result === "FAILURE" ? "D" : "M");
-  return `<section class="t-card t-pad"><div class="t-head"><span class="repo">${esc(p.job)}<span class="ty jenkins">Jenkins Job</span></span><span class="t-acts"><button class="btn" type="button" data-a="jreload">새로고침</button><button class="btn t-cta" type="button" data-a="jbuild">지금 빌드하기</button></span></div>
-    <div class="t-sub num">${esc(url.replace(/\/+$/, ""))}/job/${esc(p.job)}</div></section>
-  <section class="t-card jen"><div class="jl"><div class="t-head">빌드 이력<span>최근 ${J.builds.length}회</span></div>${J.builds.length ? J.builds.map(x => `<button type="button" class="jb${x.number === J.sel ? " on" : ""}" data-b="${x.number}"><b class="num">#${x.number}</b><i class="fs ${cls(x)}">${esc(x.resultLabel)}</i><span class="t-sub num">${when(x.timestamp)}</span></button>`).join("") : '<div class="t-empty">빌드 이력이 없어요.</div>'}</div>
-    <div class="jd">${b ? `<div class="t-row-ctl" style="margin:0 0 12px">${seg("bd", [["log", "Console Output"], ["files", "변경된 파일"]], bdtab)}<span class="t-sub num">#${b.number} · ${span(b.duration)}${b.cause ? ` · ${esc(b.cause)}` : ""}</span></div>`
+  const active = jenActive();
+  return `<section class="t-card t-pad"><div class="t-head"><span class="repo">${esc(p.job)}<span class="ty jenkins">Jenkins Job</span></span><span class="t-acts"><button class="btn" type="button" data-a="jreload">새로고침</button><button class="btn t-cta" type="button" data-a="jbuild"${active || J.requesting ? " disabled" : ""}>${J.requesting ? "요청 중…" : active ? "빌드 진행 중…" : "지금 빌드하기"}</button></span></div>
+    <div class="t-sub num">${esc(url.replace(/\/+$/, ""))}/job/${esc(p.job)}</div>${active ? `<div class="t-sub" style="margin-top:6px">진행 상황을 자동으로 확인하고 있어요. 끝나면 알려 드려요.</div>` : ""}</section>
+  <section class="t-card jen"><div class="jl"><div class="t-head">빌드 이력<span>최근 ${J.builds.length}회</span></div>${jenRows()}</div>
+    <div class="jd">${b ? `<div class="t-row-ctl" style="margin:0 0 12px">${seg("bd", [["log", "Console Output"], ["files", "변경된 파일"]], bdtab)}<span class="t-sub num">#${b.number} · ${b.building ? `진행 중 · <em data-since="${b.timestamp}" style="font-style:normal">${span(Math.max(0, Date.now() + (J.skew || 0) - b.timestamp))}</em>` : span(b.duration)}${b.cause ? ` · ${esc(b.cause)}` : ""}</span></div>`
       + (!d || d.loading ? `<div class="t-empty">불러오는 중이에요…</div>` : d.error ? `<div class="t-empty">${esc(d.error)}</div>`
         : bdtab === "log" ? `<pre class="log">${esc(d.log)}</pre>` : d.changedFiles.length ? fileTree(d.changedFiles) : `<div class="t-empty">변경된 파일 정보가 없어요.</div>`)
       : `<div class="t-empty">왼쪽 빌드를 누르면 로그와 변경된 파일을 볼 수 있어요.</div>`}</div></section>`;
@@ -206,15 +220,87 @@ async function gitDo(label, fn) {
     draw(true);
   }
 }
-async function loadJen(quiet) {
-  const id = cur; if (!quiet) { J = { loading: true }; draw(); }
-  try { const builds = await api.jen.builds(id); if (cur !== id) return; J = { builds, sel: J && J.sel, detail: J && J.detail }; }
-  catch (e) { if (cur !== id) return; if (!quiet || !J || !J.builds) J = { error: e.message }; else toast(e.message); }
+/* Jenkins 진행 상태: 이력·대기열을 다시 읽어 줄을 갱신하고, 끝난 빌드는 알려 준다. */
+const tailLog = t => (t.length > 20000 ? "...(생략)...\n" + t.slice(-20000) : t);
+const jenActive = () => !!J && !!J.builds && (J.builds.some(b => b.building) || (J.queue || []).length > 0 || (J.pending || []).length > 0);
+
+/** 빌드가 끝났음을 토스트로 알리고, 창이 가려져 있으면 Windows 알림도 띄운다. */
+function announce(b) {
+  const msg = `${(proj() || {}).job || "Jenkins"} #${b.number} 빌드 ${b.resultLabel}`;
+  toast(msg);
+  if (document.hidden || !document.hasFocus()) { try { new Notification("GanaHub", { body: msg }); } catch { /* 알림을 못 띄워도 화면에는 보인다 */ } }
+}
+
+/** 상태를 한 번 읽어 J 에 반영한다. 선택한 빌드가 진행 중이면 새로 생긴 로그를 이어 붙인다. */
+async function jenRefresh() {
+  const id = cur, s = await api.jen.status(id);
+  if (cur !== id || !J || !J.builds) return;
+  const bases = (J.pending || []).map(r => r.baseMax);
+  J.builds = s.builds; J.queue = s.queue; if (s.serverNow) J.skew = s.serverNow - Date.now();
+  if (bases.length) for (const b of s.builds) if (b.number > Math.min(...bases)) J.watch.add(b.number); // 방금 요청한 빌드는 아주 빨리 끝나도 알려 준다
+  for (const b of s.builds) if (b.building) J.watch.add(b.number);
+  const maxNo = Math.max(0, ...s.builds.map(b => b.number));
+  J.pending = (J.pending || []).filter(r => !(s.queue.length || maxNo > r.baseMax) && Date.now() - r.at < 20000); // 보이기 시작했거나 20초가 지나면 '요청됨' 줄을 걷는다
+  for (const n of [...J.watch]) { const b = s.builds.find(x => x.number === n); if (b && !b.building) { J.watch.delete(n); announce(b); } }
+  const sel = s.builds.find(x => x.number === J.sel);
+  if (sel && J.detail && J.detail.live) {
+    if (sel.building) {
+      const l = await api.jen.log(id, sel.number, J.logPos);
+      if (cur === id && J && J.sel === sel.number && J.detail) { J.detail.log = tailLog(J.detail.log + l.text); J.logPos = l.size; }
+    } else { const d = await api.jen.detail(id, sel.number); if (cur === id && J && J.sel === sel.number) J.detail = d; } // 끝났으면 최종 로그와 변경 파일로 바꾼다
+  }
+  redrawKeepLog();
+}
+/** 로그 창의 스크롤 위치(맨 아래를 보고 있었다면 계속 맨 아래)를 지키면서 화면을 다시 그린다. */
+function redrawKeepLog() {
+  const pre = document.querySelector("pre.log");
+  const atBottom = !pre || pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24, keep = pre ? pre.scrollTop : 0;
   draw(true);
+  const now = document.querySelector("pre.log");
+  if (now) now.scrollTop = atBottom ? now.scrollHeight : keep;
+}
+
+let jenTimer = null;
+/** 진행 중이거나 대기 중인 빌드가 있으면, 이 화면을 보고 있는 동안 3초마다(1분이 넘으면 5초, 창이 가려지면 10초) 상태를 확인한다. 없어지면 멈춘다. */
+function jenWatch(first = 3000) {
+  if (jenTimer || !jenActive()) return;
+  const since = Date.now();
+  const loop = async () => {
+    jenTimer = null;
+    if (view !== "build" || btab !== "jenkins" || !J || !J.builds) return; // 다른 화면으로 가면 멈춘다
+    try { await jenRefresh(); } catch { /* 일시적인 오류는 다음 확인 때 다시 시도한다 */ }
+    if (view === "build" && btab === "jenkins" && jenActive()) jenTimer = setTimeout(loop, document.hidden ? 10000 : Date.now() - since > 60000 ? 5000 : 3000);
+  };
+  jenTimer = setTimeout(loop, first);
+}
+// 흐르는 시간과 진행 막대는 서버에 묻지 않고 1초마다 화면에서만 갱신한다
+setInterval(() => document.querySelectorAll("[data-since]").forEach(e => {
+  const ms = Math.max(0, Date.now() + ((J && J.skew) || 0) - Number(e.dataset.since));
+  e.textContent = span(ms);
+  const bar = e.closest(".jb") && e.closest(".jb").querySelector(".pbar:not(.ind) i");
+  if (bar && Number(e.dataset.est) > 0) bar.style.width = `${Math.min(95, ms / Number(e.dataset.est) * 100)}%`;
+}), 1000);
+
+async function loadJen(quiet) {
+  const id = cur, prev = J && J.builds ? J : null;
+  if (!quiet) { J = { loading: true }; draw(); }
+  try {
+    const s = await api.jen.status(id);
+    if (cur !== id) return;
+    J = { builds: s.builds, queue: s.queue, skew: s.serverNow ? s.serverNow - Date.now() : 0, sel: prev && prev.sel, detail: prev && prev.detail, logPos: prev ? prev.logPos : 0, pending: prev ? prev.pending : [], watch: prev ? prev.watch : new Set() };
+    for (const b of s.builds) if (b.building) J.watch.add(b.number); // 이미 진행 중인 빌드도 끝나면 알려 준다
+  } catch (e) { if (cur !== id) return; if (!quiet || !J || !J.builds) J = { error: e.message }; else toast(e.message); }
+  draw(true);
+  jenWatch();
 }
 async function pickBuild(n) {
   const id = cur; J.sel = n; J.detail = { loading: true }; draw(true);
-  try { const d = await api.jen.detail(id, n); if (cur === id && J && J.sel === n) J.detail = d; } catch (e) { if (J && J.sel === n) J.detail = { error: e.message }; }
+  try {
+    const running = (J.builds.find(x => x.number === n) || {}).building;
+    const d = await api.jen.detail(id, n);
+    if (running) { const l = await api.jen.log(id, n, 0); d.log = tailLog(l.text); J.logPos = l.size; d.live = true; } // 진행 중이면 로그를 이어서 갱신한다
+    if (cur === id && J && J.sel === n) J.detail = d;
+  } catch (e) { if (J && J.sel === n) J.detail = { error: e.message }; }
   draw(true);
 }
 
@@ -260,7 +346,7 @@ $("v").addEventListener("click", async e => {
   if (a === "detail" && t.closest("a")) e.preventDefault();
   if (row && ["detail", "run", "build", "edit", "del"].includes(a)) cur = row.dataset.id;
   if (t.closest("#dt [data-k]")) { dtab = t.closest("[data-k]").dataset.k; pmEdit = false; return draw(); }
-  if (t.closest("#bt [data-k]")) { btab = t.closest("[data-k]").dataset.k; if (btab === "jenkins" && !J) loadJen(); return draw(); }
+  if (t.closest("#bt [data-k]")) { btab = t.closest("[data-k]").dataset.k; if (btab === "jenkins") { if (!J) loadJen(); else jenWatch(); } return draw(); }
   if (t.closest("#gt [data-k]")) { gtab = t.closest("[data-k]").dataset.k; if (gtab === "push") loadTag(); return draw(true); }
   if (t.closest("#bd [data-k]")) { bdtab = t.closest("[data-k]").dataset.k; return draw(true); }
   if (t.closest("#ft [data-k]")) { F.type = t.closest("[data-k]").dataset.k; F.exe = exeNames(F.type)[0] || ""; return draw(true); }
@@ -316,7 +402,17 @@ $("v").addEventListener("click", async e => {
           if (r.ok) { G.text = ""; G.tagText = ""; G.tag = null; G.f = null; }
         }).then(() => { if (G && G.msg && G.msg.ok) loadTag(); });
       }
-      case "jbuild": { setBusy("Jenkins에 빌드를 요청하는 중이에요…"); draw(true); try { toast(await api.jen.build(cur)); setTimeout(() => { if (view === "build" && btab === "jenkins") loadJen(true); }, 2500); } finally { clearBusy(); draw(true); } return; }
+      case "jbuild": { // 요청만 보내고 끝내지 않고, 이력 줄에서 대기 → 진행 → 결과까지 자동으로 보여 준다 (전체 화면 로딩은 쓰지 않는다)
+        if (J.requesting) return;
+        J.requesting = true; draw(true);
+        try {
+          const baseMax = Math.max(0, ...J.builds.map(b => b.number));
+          toast(await api.jen.build(cur));
+          J.pending = [...(J.pending || []), { at: Date.now(), baseMax }];
+        } finally { J.requesting = false; redrawKeepLog(); }
+        jenWatch(1500);
+        return;
+      }
     }
   } catch (err) { clearBusy(); fail(err); }
 });

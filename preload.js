@@ -35,7 +35,7 @@ contextBridge.exposeInMainWorld('api', {
     run: call('ide:run'), openPath: call('ide:openPath'), options: call('ide:options')
   },
   git: { summary: call('git:summary'), check: call('git:check'), pull: call('git:pull'), push: call('git:push'), tag: call('git:tag') },
-  jen: { builds: call('jen:builds'), detail: call('jen:detail'), build: call('jen:build') },
+  jen: { builds: call('jen:builds'), status: call('jen:status'), log: call('jen:log'), detail: call('jen:detail'), build: call('jen:build') },
   works: { profile: call('works:profile'), importProfile: call('works:importProfile'), test: call('works:test'), contracts: call('works:contracts'), register: call('works:register'), open: call('works:open') },
   pickFolder: call('pick:folder'),
   copy: call('copy:text'),

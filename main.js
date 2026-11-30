@@ -233,6 +233,8 @@ function jenkinsOf(id) {
   return { c: { url: f.url, user: f.jenkins_user, token: f.jenkins_token }, job: p.job };
 }
 handle('jen:builds', id => { const { c, job } = jenkinsOf(id); return jenkins.recentBuilds(c, job); });
+handle('jen:status', id => { const { c, job } = jenkinsOf(id); return jenkins.jobStatus(c, job); });
+handle('jen:log', (id, n, start) => { const { c, job } = jenkinsOf(id); return jenkins.logSince(c, job, n, start); });
 handle('jen:detail', (id, n) => { const { c, job } = jenkinsOf(id); return jenkins.buildDetail(c, job, n); });
 handle('jen:build', id => { const { c, job } = jenkinsOf(id); return jenkins.triggerBuild(c, job); });
 
