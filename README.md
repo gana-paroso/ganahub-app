@@ -16,23 +16,22 @@
 | 연결 관리 | SSH / Git / Jenkins 접속 정보 등록, 연결 테스트, 저장된 비밀번호·토큰 보기·복사 |
 | DB 관리 | SSH 로 서버에 접속해 MySQL 의 Database·사용자·권한 조회, 개발용 DB 와 계정 생성(허용 IP 별 권한 부여), 삭제·회수·비밀번호 변경 |
 | IDE 관리 | IDE 프로젝트 등록과 실행(Eclipse, VS Code), 개인·공통 메모, Git(원격 확인, Pull, Commit & Push, 태그)과 Jenkins(빌드 이력, 로그, 지금 빌드) |
-| 간편접수 | 받은 문의를 업무 포털에 요청업무로 대신 등록 |
-| 전역 설정 | 공유폴더 접속 정보, IDE 실행 파일 목록, DB 기본 허용 IP, 업무 포털 연동 |
+| PHP 관리 | PHP 프로젝트 등록(PHP 버전, 로컬 경로, 로컬 실행 포트, Git 연동)과 VS Code로 열기, 개인·공통 메모, 소스 동기화(처음 내려받기, Pull, Commit & Push, 태그 자동 버전), 로컬 서버 실행·중지(`php -S`, 127.0.0.1 전용)와 실시간 로그 |
+| 전역 설정 | 공유폴더 접속 정보, IDE 실행 파일 목록, PHP 실행 IDE(VS Code)와 PHP 버전별 php.exe(php.ini 열기), DB 기본 허용 IP |
 
 ## 처음 사용할 때
 
 1. **전역 설정 → 공유폴더 연결 설정**: IP, 공유 이름(하위 경로 포함 가능), ID, 비밀번호를 입력하고 연결 테스트를 합니다.
 2. **IDE 설정**: Eclipse, VS Code 등의 실행 파일을 이름과 함께 등록합니다. IDE 관리의 등록·수정 화면에서 이 이름으로 고릅니다.
 3. **연결 관리**: 쓸 SSH, Git, Jenkins 접속 정보를 등록합니다.
-4. (간편접수를 쓸 때) **업무 포털 연동**: 서버 주소, 업무 ID, 공용 키를 입력하고 **연동 규격 파일**을 가져옵니다. 규격 파일은 포털의 접수 규격(주소 형식, 헤더, 필드 이름)을 담은 JSON 이고, 공개 저장소에는 들어 있지 않으니 담당자에게 받습니다.
 
 ## 데이터 저장 위치와 보안
 
 - 설정은 개인 PC의 `%APPDATA%\GanaHub\` 에만 저장되며, 공유폴더로 올라가지 않습니다. (공유폴더에 쓰는 것은 프로젝트의 `config.json` 하나뿐이고, 비밀번호·토큰은 들어가지 않습니다.)
-  - `global_settings.json`: 공유폴더 접속 정보, IDE 목록, 즐겨찾기, 업무 포털 연동
+  - `global_settings.json`: 공유폴더 접속 정보, IDE 목록, PHP 실행 IDE·PHP 버전, 즐겨찾기
   - `connections.json`: SSH / Git / Jenkins 연결 정보
   - `ide_projects.json`: IDE 프로젝트와 개인 메모
-  - `works_profile.json`: 업무 포털 연동 규격
+  - `php_projects.json`: PHP 프로젝트와 개인 메모
 - 비밀번호·토큰·공용 키는 **Windows DPAPI** 로 암호화해 저장합니다. 현재 Windows 로그인 계정에 묶여 있어, 다른 PC나 다른 계정에서는 풀 수 없습니다. 앱 시작 때 각 파일의 `.bak` 사본을 한 번 만들어 둡니다.
 - 연결 관리와 전역 설정의 눈 모양 버튼으로 저장된 값을 볼 수 있습니다. 화면을 공유하는 중에는 열지 마세요.
 
@@ -54,8 +53,8 @@ npm run dist             # 설치 파일 빌드 (dist 폴더)
 ```
 main.js        창 생성, 기능(IPC) 연결, 종료 처리
 preload.js     화면에 노출하는 기능(window.api)
-src/           crypto(DPAPI) store(설정 파일) settings connections ide projects directory
-               share(공유폴더) conntest db git jenkins works updater
+src/           crypto(DPAPI) store(설정 파일) settings connections ide php phpServer projects directory
+               share(공유폴더) conntest db git jenkins updater
 ui/            화면 (HTML/CSS/JS, 글꼴 포함)
 test/          테스트
 scripts/       check-secrets (공개 전 검사)
@@ -84,8 +83,8 @@ scripts/       check-secrets (공개 전 검사)
 
 이 저장소는 공개입니다. 사내 정보가 올라가지 않도록 아래를 지킵니다.
 
-- 사내 주소, 계정, 고객사 이름, 업무 포털의 접수 규격은 코드·문서·예시에 쓰지 않습니다. 예시는 `192.168.0.x`, `example` 같은 일반 값을 씁니다.
-- 업무 포털 규격은 규격 파일로 분리해 각 PC에만 둡니다. 저장소에 올리지 않는 파일은 `.private/` 에 두며(`.gitignore` 로 제외), 거기에 **금지 목록**(`deny-list.txt`, 한 줄에 정규식 하나)을 두면 `npm run check:secrets` 가 그 목록까지 검사합니다.
+- 사내 주소, 계정, 고객사 이름은 코드·문서·예시에 쓰지 않습니다. 예시는 `192.168.0.x`, `example` 같은 일반 값을 씁니다.
+- 저장소에 올리지 않는 파일은 `.private/` 에 두며(`.gitignore` 로 제외), 거기에 **금지 목록**(`deny-list.txt`, 한 줄에 정규식 하나)을 두면 `npm run check:secrets` 가 그 목록까지 검사합니다.
 - 릴리즈 빌드도 같은 검사를 합니다. 금지 목록을 빌드에서도 쓰려면 저장소 Secret `DENY_LIST` 에 그 파일의 내용을 넣어 둡니다. (없으면 사설 IP, 개인 키, GitHub 토큰 같은 일반 규칙만 검사합니다.)
 - 푸시하기 전에 `npm run check:secrets` 를 한 번 실행하세요. 걸린 내용은 로그에 남기지 않고 파일과 줄 번호만 알려 줍니다.
 

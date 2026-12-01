@@ -12,7 +12,7 @@
 <aside class="app-side" id="side"></aside>
 
 <main class="app-main t-main sp">
-  <div class="t-top"><div><h1>전역 설정</h1><p class="t-lead">공유폴더 인증, IDE 실행파일, 업무 포털 연동을 이 PC에 설정해요.</p></div></div>
+  <div class="t-top"><div><h1>전역 설정</h1><p class="t-lead">공유폴더 인증, IDE 실행파일을 이 PC에 설정해요.</p></div></div>
 
   <!-- 공유폴더 -->
   <section class="t-card t-pad" id="shareCard">
@@ -38,6 +38,22 @@
     <div class="t-acts end s-act"><button class="btn t-cta" type="button" data-save="ide">저장</button></div>
   </section>
 
+  <!-- PHP 실행 IDE -->
+  <section class="t-card t-pad" id="phpIdeCard">
+    <div class="t-head">PHP 실행 IDE</div>
+    <p class="t-sub s-desc">PHP 관리에서 프로젝트 폴더와 php.ini 를 여는 VS Code 실행 파일이에요.</p>
+    <div class="ide-row"><i class="dot" id="phpIdeDot"></i><input class="input" id="phpIde" placeholder="VS Code 실행 파일 경로 (예: C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe)" autocomplete="off" aria-label="PHP 실행 IDE 경로" style="grid-column: 2 / 4"><span style="display:flex;gap:6px"><button class="btn" type="button" data-php-ide-browse>찾아보기</button><button class="btn t-cta" type="button" data-save="phpide">저장</button></span><span></span></div>
+  </section>
+
+  <!-- PHP 버전 -->
+  <section class="t-card t-pad" id="phpCard">
+    <div class="t-head">PHP 버전 설정</div>
+    <p class="t-sub s-desc">버전별 php.exe 를 등록하면 PHP 관리에서 프로젝트마다 골라 쓸 수 있어요. ‘ini 열기’는 저장된 버전만 쓸 수 있어요.</p>
+    <div id="phpRows"></div>
+    <button class="btn btn-dashed" type="button" data-php-add>+ PHP 버전 추가</button>
+    <div class="t-acts end s-act"><button class="btn t-cta" type="button" data-save="php">저장</button></div>
+  </section>
+
   <!-- DB 관리 -->
   <section class="t-card t-pad" id="dbCard">
     <div class="t-head">DB 관리 설정</div>
@@ -47,31 +63,16 @@
     </div>
     <div class="t-acts end s-act"><button class="btn t-cta" type="button" data-save="db">저장</button></div>
   </section>
-
-  <!-- 업무 포털 -->
-  <section class="t-card t-pad" id="worksCard">
-    <div class="t-head">업무 포털 연동</div>
-    <p class="t-sub s-desc">간편접수에 쓰는 업무 포털(/works) 서버 정보예요.</p>
-    <div class="t-grid">
-      <label class="fld">서버 주소<input class="input" id="wUrl" placeholder="예: https://운영도메인 (끝 슬래시 없이)" autocomplete="off"></label>
-      <label class="fld">업무 ID<input class="input" id="wId" placeholder="업무 포털 로그인 ID (예: user)" autocomplete="off"></label>
-      <label class="fld wide2">공용 키<span class="pw"><input class="input" id="wKey" type="password" placeholder="등록된 키를 변경할 때만 입력" autocomplete="off"><button class="btn eye" type="button" data-eye="wKey" aria-label="보기" title="보기"></button></span><em class="hint">저장된 공용 키가 등록되어 있어요</em></label>
-      <div class="fld wide2">연동 규격<span class="pw"><input class="input" id="wProf" readonly><button class="btn" type="button" data-import-profile>규격 파일 가져오기</button></span><em class="hint">업무 포털의 접수 규격(주소 형식, 헤더, 필드 이름)이에요. 이 PC에만 저장되고 소스 저장소에는 들어 있지 않아요.</em></div>
-    </div>
-    <div class="notice lock"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>공용 키는 Windows DPAPI로 암호화되어 이 PC에만 저장돼요.</span></div>
-    <div class="notice" id="wRes" hidden></div>
-    <div class="t-acts end s-act"><button class="btn" type="button" data-test="works">연결 테스트</button><button class="btn t-cta" type="button" data-save="works">저장</button></div>
-  </section>
 </main>
 
 <script src="app.js"></script>
 <script>
 /* 이 PC의 설정 파일(global_settings.json)과 연결된다. 비밀번호·키는 "보기"를 눌렀을 때만 화면에 가져온다. */
 const $ = id => document.getElementById(id);
-let IDES = [];
-const has = { sPw: false, wKey: false }; // 저장된 비밀값이 있는지
+let IDES = [], PHPS = [], SAVED_PHP = new Set() /* 저장된 PHP 버전 이름: ini 열기는 저장된 것만 */;
+const has = { sPw: false }; // 저장된 비밀값이 있는지
 
-initSecretButtons(id => has[id] ? api.settings.reveal(id === "sPw" ? "share" : "works") : ""); // 눈·복사 버튼: 저장된 값을 필요할 때만 가져온다
+initSecretButtons(id => has[id] ? api.settings.reveal("share") : ""); // 눈·복사 버튼: 저장된 값을 필요할 때만 가져온다
 
 /* IDE 행: 점은 실행 파일이 실제로 있으면 초록 */
 function drawIde() {
@@ -81,6 +82,16 @@ function drawIde() {
     <button class="btn" type="button" data-browse="${i}">찾아보기</button><button class="icon-btn" type="button" data-del="${i}" aria-label="${i + 1}번 IDE 삭제">${icon("x")}</button></div>`).join("");
 }
 
+/** PHP 버전 행: 점은 php.exe 가 실제로 있으면 초록. ini 열기는 저장된 이름 그대로일 때만 쓸 수 있다. */
+function drawPhp() {
+  $("phpRows").innerHTML = PHPS.map((r, i) => `<div class="ide-row"><i class="dot${r.ok ? " ok" : ""}" title="${r.ok ? "파일을 찾았어요" : "파일을 찾을 수 없어요"}"></i>
+    <input class="input" data-pi="${i}" data-pk="n" value="${esc(r.n)}" placeholder="버전명 (예: PHP 8.2)" aria-label="PHP 버전명 ${i + 1}" autocomplete="off">
+    <input class="input" data-pi="${i}" data-pk="p" value="${esc(r.p)}" placeholder="php.exe 경로" aria-label="php.exe 경로 ${i + 1}" autocomplete="off">
+    <span style="display:flex;gap:6px"><button class="btn" type="button" data-php-browse="${i}">찾아보기</button><button class="btn" type="button" data-php-ini="${i}"${SAVED_PHP.has(r.n) ? "" : ' disabled title="저장한 뒤 사용할 수 있어요"'}>ini 열기</button></span>
+    <button class="icon-btn" type="button" data-php-del="${i}" aria-label="${i + 1}번 PHP 버전 삭제">${icon("x")}</button></div>`).join("");
+}
+const dotOf = (el, ok) => { el.classList.toggle("ok", ok); el.title = ok ? "파일을 찾았어요" : "파일을 찾을 수 없어요"; };
+
 /** 저장된 비밀값 안내 문구: 등록돼 있으면 그렇게 알려 준다 */
 function hint(id) { $(id).closest(".fld").querySelector(".hint").textContent = has[id] ? "저장된 값이 등록되어 있어요. 눈 모양을 누르면 볼 수 있어요" : "아직 등록된 값이 없어요"; }
 
@@ -88,34 +99,33 @@ const res = (id, ok, msg) => { const r = $(id); r.hidden = false; r.className = 
 const fail = e => toast(e.message || String(e));
 const checkPath = async i => { IDES[i].ok = await api.fileExists(IDES[i].p); const row = document.querySelectorAll(".ide-row")[i]; if (row) { const d = row.querySelector(".dot"); d.classList.toggle("ok", IDES[i].ok); d.title = IDES[i].ok ? "파일을 찾았어요" : "파일을 찾을 수 없어요"; } };
 
-/** 연동 규격이 들어 있는지 입력칸에 보여 준다. */
-const showProfile = st => { $("wProf").value = st.ok ? "가져옴 (이 PC에 저장됨)" : "아직 가져오지 않았어요"; };
-api.works.profile().then(showProfile).catch(fail);
 api.settings.get().then(s => {
   $("sIp").value = s.share.ip; $("sName").value = s.share.name; $("sId").value = s.share.id;
-  $("wUrl").value = s.works.url; $("wId").value = s.works.staffId;
   $("dHosts").value = s.dbHosts.join(", ");
-  has.sPw = s.share.hasPassword; has.wKey = s.works.hasKey; hint("sPw"); hint("wKey");
+  has.sPw = s.share.hasPassword; hint("sPw");
   IDES = s.ide.map(r => ({ n: r.name, p: r.exePath, ok: r.exists }));
   drawIde();
+  $("phpIde").value = s.phpIde.exePath; dotOf($("phpIdeDot"), s.phpIde.exists);
+  PHPS = s.php.map(r => ({ n: r.name, p: r.exePath, ok: r.exists })); SAVED_PHP = new Set(PHPS.map(r => r.n));
+  drawPhp();
 }).catch(fail);
 
 document.body.addEventListener("click", async e => {
   const t = e.target;
   try {
-    if (t.closest("[data-import-profile]")) { const st = await api.works.importProfile(); if (st) { showProfile(st); toast("연동 규격을 가져왔어요"); } return; }
+    if (t.closest("[data-php-ide-browse]")) { const p = await api.pickExe(); if (p) { $("phpIde").value = p; dotOf($("phpIdeDot"), await api.fileExists(p)); } return; }
+    if (t.closest("[data-php-add]")) { PHPS.push({ n: "", p: "", ok: false }); drawPhp(); return document.querySelector(`[data-pi="${PHPS.length - 1}"]`).focus(); }
+    const pb = t.closest("[data-php-browse]");
+    if (pb) { const p = await api.pickExe(); if (p) { const i = +pb.dataset.phpBrowse; PHPS[i].p = p; PHPS[i].ok = await api.fileExists(p); drawPhp(); } return; }
+    const pd = t.closest("[data-php-del]"); if (pd) { PHPS.splice(+pd.dataset.phpDel, 1); return drawPhp(); }
+    const pi = t.closest("[data-php-ini]");
+    if (pi) { const ini = await api.php.openIni(PHPS[+pi.dataset.phpIni].n); return toast(`php.ini 를 열었어요: ${ini}`); }
     const br = t.closest("[data-browse]");
     if (br) { const p = await api.pickExe(); if (p) { const i = +br.dataset.browse; IDES[i].p = p; drawIde(); await checkPath(i); } return; }
     if (t.closest("[data-add]")) { IDES.push({ n: "", p: "", ok: false }); drawIde(); return document.querySelector(`[data-i="${IDES.length - 1}"]`).focus(); }
     const d = t.closest("[data-del]"); if (d) { IDES.splice(+d.dataset.del, 1); return drawIde(); }
     const test = t.closest("[data-test]");
     if (test) {
-      if (test.dataset.test === "works") {
-        test.disabled = true; res("wRes", true, "연결하는 중이에요…");
-        try { const r = await api.works.test({ url: $("wUrl").value, key: $("wKey").value, staffId: $("wId").value }); res("wRes", true, `연결되었어요. 직원: ${r.staffName}`); }
-        catch (e) { res("wRes", false, e.message); } finally { test.disabled = false; }
-        return;
-      }
       if (!$("sIp").value.trim() || !$("sName").value.trim() || !$("sId").value.trim()) return res("sRes", false, "IP, 공유 이름, ID를 모두 입력해 주세요.");
       test.disabled = true; res("sRes", true, "연결하는 중이에요…");
       try { const r = await api.settings.testShare({ ip: $("sIp").value, name: $("sName").value, id: $("sId").value, password: $("sPw").value }); res("sRes", r.ok, r.message); }
@@ -128,23 +138,32 @@ document.body.addEventListener("click", async e => {
       await api.settings.saveIde(IDES.map(r => ({ name: r.n, exePath: r.p })));
       return toast("IDE 설정을 저장했어요");
     }
+    if (save.dataset.save === "phpide") {
+      await api.settings.savePhpIde($("phpIde").value);
+      return toast("PHP 실행 IDE를 저장했어요");
+    }
+    if (save.dataset.save === "php") {
+      if (PHPS.some(r => !r.n.trim() || !r.p.trim())) return toast("버전명과 경로가 비어 있는 행이 있어요");
+      await api.settings.savePhpVersions(PHPS.map(r => ({ name: r.n, exePath: r.p })));
+      SAVED_PHP = new Set(PHPS.map(r => r.n.trim())); drawPhp();
+      return toast("PHP 버전을 저장했어요");
+    }
     if (save.dataset.save === "db") {
       await api.settings.saveDbHosts($("dHosts").value.split(/[,\s]+/).filter(Boolean));
       return toast("DB 기본 허용 IP를 저장했어요");
     }
-    if (save.dataset.save === "share") {
-      await api.settings.saveShare({ ip: $("sIp").value, name: $("sName").value, id: $("sId").value, password: $("sPw").value });
-      if ($("sPw").value) has.sPw = true;
-      $("sPw").value = ""; $("sPw").type = "password"; document.querySelector('[data-eye="sPw"]').innerHTML = EYE; hint("sPw");
-      return toast("공유폴더 설정을 저장했어요");
-    }
-    await api.settings.saveWorks({ url: $("wUrl").value, staffId: $("wId").value, key: $("wKey").value });
-    if ($("wKey").value) has.wKey = true;
-    $("wKey").value = ""; $("wKey").type = "password"; document.querySelector('[data-eye="wKey"]').innerHTML = EYE; hint("wKey");
-    toast("업무 포털 설정을 저장했어요");
+    await api.settings.saveShare({ ip: $("sIp").value, name: $("sName").value, id: $("sId").value, password: $("sPw").value });
+    if ($("sPw").value) has.sPw = true;
+    $("sPw").value = ""; $("sPw").type = "password"; document.querySelector('[data-eye="sPw"]').innerHTML = EYE; hint("sPw");
+    return toast("공유폴더 설정을 저장했어요");
   } catch (err) { fail(err); }
 });
 let pathTimer;
+document.body.addEventListener("input", e => {
+  const i = e.target.dataset.pi; if (i === undefined) return;
+  PHPS[+i][e.target.dataset.pk] = e.target.value;
+  if (e.target.dataset.pk === "p") { clearTimeout(pathTimer); pathTimer = setTimeout(async () => { PHPS[+i].ok = await api.fileExists(PHPS[+i].p); const d = document.querySelectorAll("#phpRows .dot")[+i]; if (d) dotOf(d, PHPS[+i].ok); }, 300); }
+});
 document.body.addEventListener("input", e => {
   const i = e.target.dataset.i; if (i === undefined) return;
   IDES[+i][e.target.dataset.k] = e.target.value;

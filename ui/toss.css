@@ -66,6 +66,7 @@ body { background: var(--ground); height: calc(100vh / var(--ui-scale)); overflo
 .t-back { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 8px; font-size: 14px; font-weight: 600; color: var(--muted); }
 .t-back:hover { color: var(--accent-strong); }
 .t-acts { display: flex; gap: 8px; }
+.t-acts .t-go .icon { width: 14px; height: 14px; }
 .t-acts .btn, .t-bar .btn { height: 40px; padding: 0 16px; border-radius: 10px; font-weight: 600; font-size: 14px; }
 .t-pad { padding: 8px 24px 24px; }
 .t-pad .t-head { padding: 16px 0 8px; margin: 0 -0px; }
@@ -292,36 +293,15 @@ body[data-nav="db"] #runbar { position: sticky; bottom: 0; background: var(--gro
 .dot.ok { background: #1fbf6b; }
 @media (max-width: 900px) { .ide-row { grid-template-columns: 12px 1fr 40px; } .ide-row > :nth-child(3), .ide-row > :nth-child(4) { grid-column: 2 / -1; } }
 
-/* ───────── 간편접수 ───────── */
-.q-card { max-width: 860px; }
-.q-who { display: flex; align-items: center; gap: 12px; padding: 16px 0 4px; }
-.q-ctrt { margin-top: 16px; }
-.t-pad .fld + .fld { margin-top: 20px; }
-.combo { position: relative; }
-.combo .input { width: 100%; padding-right: 40px; }
-.combo-clear { position: absolute; right: 8px; top: 8px; width: 28px; height: 28px; border-radius: 8px; color: var(--muted); font-size: 18px; line-height: 1; }
-.combo-clear:hover { background: var(--border); }
-.dd { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 6px); max-height: 280px; overflow: auto; background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 6px; box-shadow: 0 8px 24px rgba(25, 31, 40, .12); }
-.opt { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 8px; text-align: left; font-size: 14px; }
-.opt:hover { background: var(--raised); }
-.opt.on { background: var(--accent-soft); }
-.opt span { color: var(--muted); font-size: 13px; }
-.t-main.sp .t-card .notice.ok { background: #e3f6ec; color: #0b6b3a; }
-.t-main.sp .t-card .notice a { color: inherit; text-decoration: underline; font-weight: 600; }
-
 /* 프로젝트 목록: 보기 범위 탭과 검색창을 한 줄에 둔다 */
 .t-toolbar { display: flex; align-items: center; gap: 12px; margin: 16px 0 12px; flex: none; }
 .t-toolbar .t-seg, .t-toolbar .t-search { margin: 0; }
 .t-toolbar .t-search { flex: 1; max-width: 520px; }
 
+.t-pad .fld + .fld { margin-top: 20px; }
+
 /* 격자(.t-grid) 안의 입력칸은 간격을 grid gap이 맡는다. 세로 목록용 위쪽 여백(.fld + .fld)이 겹쳐 칸이 어긋나던 것을 막는다 */
 .t-pad .t-grid > .fld + .fld { margin-top: 0; }
-
-/* 간편접수: 카드를 창 너비에 맞추고, 내용 입력칸이 남는 높이를 채운다 */
-.q-card { max-width: none; }
-.t-main.sp #form.q-card { flex: 1 0 auto; display: flex; flex-direction: column; margin-bottom: 20px; }
-#form .fld:has(#body) { flex: 1; margin-top: 16px; }
-#form #body { flex: 1; }
 
 /* 디렉토리 조회: 가상 스크롤 줄(고정 높이, 위치는 JS가 지정)과 두 개의 동작 버튼 */
 #body .t-file { grid-template-columns: minmax(0, 1fr) 90px 110px 200px; }

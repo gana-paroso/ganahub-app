@@ -130,3 +130,68 @@ test('git status -z 해석: 새 파일, 수정, 이름 변경, 한글·공백 �
   ]);
   assert.deepStrictEqual(git.parseStatus(''), []);
 });
+
+// ───── PHP 관리: 처음 내려받기, 폴더 상태 판별, 앞으로만 받기(ff-only) ─────
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ganahub-dir-'));
+
+test('주소 비교: 접속 방식·계정·끝의 .git 과 /·대소문자·scp 형식 차이는 같은 저장소로 본다', () => {
+  const bs = String.fromCharCode(92);
+  assert.ok(git.sameRepoUrl('https://github.com/Org/Repo.git', 'git@github.com:org/repo.git'));
+  assert.ok(git.sameRepoUrl('https://user:pw@github.com/org/repo/', 'https://github.com/org/repo'));
+  assert.ok(git.sameRepoUrl(`C:${bs}x${bs}r.git`, 'C:/x/r'));
+  assert.ok(!git.sameRepoUrl('https://a.example/b.git', 'https://a.example/c.git'));
+  assert.ok(!git.sameRepoUrl('', ''));
+});
+
+test('폴더 상태: 없음 · 비어 있음 · 파일만 있음 · 저장소(주소 같음/다름) · 다른 저장소의 하위 폴더', async () => {
+  const { remote, me } = setup(), base = tmp();
+  assert.deepStrictEqual(await git.inspectDir(path.join(base, 'none'), remote), { state: 'missing' });
+  assert.deepStrictEqual(await git.inspectDir(base, remote), { state: 'empty' });
+  write(base, 'a.txt', 'x');
+  assert.deepStrictEqual(await git.inspectDir(base, remote), { state: 'notrepo' });
+  const same = await git.inspectDir(me, remote);
+  assert.deepStrictEqual([same.state, same.sameRemote], ['repo', true]);
+  assert.strictEqual((await git.inspectDir(me, 'https://example.com/other.git')).sameRemote, false);
+  write(me, 'sub/file.txt', 'y');
+  assert.strictEqual((await git.inspectDir(path.join(me, 'sub'), remote)).state, 'notrepo'); // 상위 폴더가 저장소여도 이 폴더는 루트가 아니다
+});
+
+test('내려받기: 없는 폴더에 받으면 그 폴더가 루트가 되고, 저장소 이름의 하위 폴더는 생기지 않는다', async () => {
+  const { remote } = setup(), dest = path.join(tmp(), 'a', 'project');
+  const r = await git.clone(remote, dest);
+  assert.strictEqual(r.ok, true, r.error);
+  assert.ok(fs.existsSync(path.join(dest, '.git')) && fs.existsSync(path.join(dest, 'README.md')));
+  assert.ok(!fs.existsSync(path.join(dest, 'remote')) && !fs.existsSync(path.join(dest, 'remote.git')));
+  assert.deepStrictEqual(await git.inspectDir(dest, remote).then(s => [s.state, s.sameRemote]), ['repo', true]);
+});
+
+test('내려받기: 빈 폴더에는 받고, 파일이 있는 폴더·옵션처럼 보이는 주소는 거부하며, 실패하면 새로 만든 폴더를 남기지 않는다', async () => {
+  const { remote } = setup(), base = tmp();
+  assert.strictEqual((await git.clone(remote, base)).ok, true); // base 는 이미 있는 빈 폴더
+  assert.ok(fs.existsSync(path.join(base, 'README.md')));
+  const full = tmp(); write(full, 'keep.txt', 'x');
+  const r = await git.clone(remote, full);
+  assert.strictEqual(r.ok, false);
+  assert.ok(fs.existsSync(path.join(full, 'keep.txt')));
+  assert.strictEqual((await git.clone('--upload-pack=evil', path.join(tmp(), 'x'))).ok, false);
+  assert.strictEqual((await git.clone('', path.join(tmp(), 'x'))).ok, false);
+  const gone = path.join(tmp(), 'new'), bad = await git.clone(path.join(tmp(), 'no-such.git'), gone);
+  assert.strictEqual(bad.ok, false);
+  assert.ok(!fs.existsSync(gone));
+});
+
+test('Pull(ff-only): 최신이면 성공, 원격에 새 커밋이 있으면 반영, 갈라지면 diverged 로 알리고 병합은 옵션 없이 부르면 된다', async () => {
+  const { me, other } = setup();
+  assert.strictEqual((await git.pull(me, null, { ffOnly: true })).ok, true);
+  write(other, 'o.txt', '1'); g(other, 'add', '-A'); g(other, 'commit', '-q', '-m', '다른 개발자'); g(other, 'push', '-q');
+  assert.strictEqual((await git.pull(me, null, { ffOnly: true })).ok, true);
+  assert.ok(fs.existsSync(path.join(me, 'o.txt')));
+  write(other, 'o2.txt', '2'); g(other, 'add', '-A'); g(other, 'commit', '-q', '-m', '원격 두 번째'); g(other, 'push', '-q');
+  write(me, 'm.txt', '3'); g(me, 'add', '-A'); g(me, 'commit', '-q', '-m', '내 커밋'); // 양쪽이 갈라진다
+  const d = await git.pull(me, null, { ffOnly: true });
+  assert.deepStrictEqual([d.ok, d.diverged], [false, true]);
+  assert.ok(!fs.existsSync(path.join(me, 'o2.txt'))); // 아무것도 바뀌지 않았다
+  const m = await git.pull(me, null);
+  assert.strictEqual(m.ok, true, m.error);
+  assert.ok(fs.existsSync(path.join(me, 'o2.txt')) && fs.existsSync(path.join(me, 'm.txt')));
+});

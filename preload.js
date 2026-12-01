@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('api', {
   onUpdate: cb => ipcRenderer.on('update', (_e, state) => cb(state)),
   settings: {
     get: call('settings:get'), saveShare: call('settings:saveShare'), testShare: call('settings:testShare'),
-    saveIde: call('settings:saveIde'), saveWorks: call('settings:saveWorks'), saveDbHosts: call('settings:saveDbHosts'), reveal: call('settings:reveal')
+    saveIde: call('settings:saveIde'), savePhpIde: call('settings:savePhpIde'), savePhpVersions: call('settings:savePhpVersions'), saveDbHosts: call('settings:saveDbHosts'), reveal: call('settings:reveal')
   },
   projects: {
     list: call('projects:list'), domains: call('projects:domains'), favorite: call('projects:favorite'),
@@ -34,9 +34,13 @@ contextBridge.exposeInMainWorld('api', {
     list: call('ide:list'), get: call('ide:get'), save: call('ide:save'), remove: call('ide:remove'), memo: call('ide:memo'),
     run: call('ide:run'), openPath: call('ide:openPath'), options: call('ide:options')
   },
-  git: { summary: call('git:summary'), check: call('git:check'), pull: call('git:pull'), push: call('git:push'), tag: call('git:tag') },
+  php: { list: call('php:list'), get: call('php:get'), save: call('php:save'), remove: call('php:remove'), memo: call('php:memo'), options: call('php:options'),
+    openIde: call('php:openIde'), openPath: call('php:openPath'), openIni: call('php:openIni'),
+    start: call('php:start'), stop: call('php:stop'), status: call('php:status'), clearLog: call('php:clearLog'), openBrowser: call('php:openBrowser') },
+  onPhpLog: cb => ipcRenderer.on('php:log', (_e, v) => cb(v)),
+  onPhpState: cb => ipcRenderer.on('php:state', (_e, v) => cb(v)),
+  git: { summary: call('git:summary'), check: call('git:check'), pull: call('git:pull'), dirState: call('git:dirState'), clone: call('git:clone'), push: call('git:push'), tag: call('git:tag') },
   jen: { builds: call('jen:builds'), status: call('jen:status'), log: call('jen:log'), detail: call('jen:detail'), build: call('jen:build') },
-  works: { profile: call('works:profile'), importProfile: call('works:importProfile'), test: call('works:test'), contracts: call('works:contracts'), register: call('works:register'), open: call('works:open') },
   pickFolder: call('pick:folder'),
   copy: call('copy:text'),
   openUrl: call('open:url'),

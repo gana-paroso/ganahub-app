@@ -1,19 +1,22 @@
 // IDE 관리 > 빌드&배포의 Git 기능. git 명령을 실행해 상태 확인, pull, commit + push, 태그 추천을 한다.
 // 개발자 PC에 이미 구성된 자격증명(Credential Manager, SSH 키)을 먼저 쓰고,
 // HTTPS 인증 실패로 보일 때만 연결 관리의 토큰으로 한 번 다시 시도한다. (토큰은 이번 명령에만 넘기고 저장소 설정에는 남기지 않는다)
+const fs = require('fs');
+const path = require('path');
 const { execFile } = require('child_process');
 
 const TIMEOUT = 30000;
+const CLONE_TIMEOUT = 10 * 60 * 1000; // 처음 내려받기는 저장소가 크면 오래 걸린다
 const SEMVER = /^v(\d+)\.(\d+)\.(\d+)$/;
 const SAFE_TAG = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/; // 첫 글자가 영숫자여야 git 옵션으로 해석되지 않는다
 const AUTH_ERROR = /authentication failed|could not read username|could not read password|terminal prompts disabled|fatal: unable to access.*(401|403)|remote: (401|403)|http (401|403)/i;
 const US = '\x1f';
 
 /** git 을 실행한다. 반환: { code, stdout, stderr }. git 이 없으면 안내 문구로 예외를 던진다. */
-function run(repo, args, pre = []) {
+function run(repo, args, pre = [], timeout = TIMEOUT) {
   return new Promise((resolve, reject) => {
-    execFile('git', ['-c', 'core.quotepath=false', ...pre, '-C', repo, ...args],
-      { timeout: TIMEOUT, windowsHide: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' } },
+    execFile('git', ['-c', 'core.quotepath=false', ...pre, ...(repo ? ['-C', repo] : []), ...args],
+      { timeout, windowsHide: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' } },
       (err, stdout, stderr) => {
         if (err && err.code === 'ENOENT') return reject(new Error('Git이 설치되어 있지 않거나 PATH에 등록되어 있지 않습니다. Git을 설치한 뒤 다시 시도해주세요.'));
         if (err && err.killed) return resolve({ code: 124, stdout, stderr: '시간이 초과되었습니다. 네트워크 상태를 확인해주세요.' });
@@ -87,9 +90,52 @@ async function fetchStatus(repo, auth) {
   return { ok: true, ahead, behind, uncommitted: files.length, changedFiles: files, remoteAuthor, remoteWhen, incoming };
 }
 
-async function pull(repo, auth) {
-  const r = await runAuth(repo, ['pull', '--no-edit'], auth); // 병합이 필요해도 편집기를 띄우지 않는다
-  return r.code === 0 ? { ok: true, output: out(r) } : { ok: false, error: out(r) || 'git pull에 실패했습니다' };
+/**
+ * git pull. 기본은 병합 방식(편집기를 띄우지 않음)이고, ffOnly 면 되감기 없이 앞으로만 반영한다.
+ * ffOnly 에서 양쪽 커밋이 갈라져 있으면 diverged: true 로 알려, 화면이 병합 여부를 묻게 한다.
+ */
+async function pull(repo, auth, { ffOnly = false } = {}) {
+  const r = await runAuth(repo, ffOnly ? ['pull', '--ff-only'] : ['pull', '--no-edit'], auth);
+  if (r.code === 0) return { ok: true, output: out(r) };
+  const diverged = ffOnly && /not possible to fast-forward|diverging branches|have diverged/i.test(out(r));
+  return { ok: false, diverged, error: out(r) || 'git pull에 실패했습니다' };
+}
+
+/** 주소 비교용 정규화: 접속 방식(https://, ssh://), 계정(user@), 끝의 .git 과 /, 대소문자, scp 형식(host:path)의 차이를 없앤다. */
+const normUrl = u => String(u || '').trim().replace(/\\/g, '/').replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]*@/, '').replace(/^([^/:]+):(?!\d+\/)/, '$1/').replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase();
+const sameRepoUrl = (a, b) => normUrl(a) !== '' && normUrl(a) === normUrl(b);
+
+/** 경로 비교용: 짧은 이름(8.3)과 대소문자, 구분자 차이를 없앤다. */
+const realPath = p => { try { return fs.realpathSync.native(p).toLowerCase(); } catch { return path.resolve(p).toLowerCase(); } };
+
+/**
+ * 로컬 폴더가 내려받기 전/후 어느 상태인지 알려 준다.
+ * missing(없음) · empty(비어 있음) · notrepo(파일은 있는데 이 폴더가 저장소 루트가 아님. 상위 폴더가 다른 저장소여도 포함) · repo(저장소 루트).
+ * repo 면 origin 주소(remote)와 등록한 주소와 같은지(sameRemote)도 함께 돌려준다.
+ */
+async function inspectDir(dir, expectedUrl) {
+  if (!fs.existsSync(dir)) return { state: 'missing' };
+  if (!fs.statSync(dir).isDirectory()) return { state: 'notrepo' };
+  if (fs.readdirSync(dir).length === 0) return { state: 'empty' };
+  const top = await run(dir, ['rev-parse', '--show-toplevel']);
+  if (top.code !== 0 || realPath(top.stdout.trim()) !== realPath(dir)) return { state: 'notrepo' };
+  const o = await run(dir, ['remote', 'get-url', 'origin']);
+  const remote = o.code === 0 ? o.stdout.trim() : '';
+  return { state: 'repo', remote, sameRemote: sameRepoUrl(remote, expectedUrl) };
+}
+
+/**
+ * 저장소를 dir 로 내려받는다. dir 자체가 저장소 루트가 되며(저장소 이름의 하위 폴더를 만들지 않는다), 없는 폴더는 git 이 만든다.
+ * 로컬 자격증명으로 실패하고 HTTPS 인증 오류로 보일 때만 토큰으로 한 번 더 시도한다. 도중에 실패하면 git 이 새로 만든 폴더를 지운다.
+ */
+async function clone(url, dir, auth) {
+  const u = String(url || '').trim();
+  if (!u) return { ok: false, error: 'Git 저장소 URL을 입력해 주세요' };
+  if (u.startsWith('-')) return { ok: false, error: 'Git 저장소 URL이 올바르지 않아요' }; // git 옵션으로 해석되지 않게 막는다
+  const args = ['clone', '--', u, dir], pre = ['-c', 'protocol.ext.allow=never'];
+  let r = await run(null, args, pre, CLONE_TIMEOUT);
+  if (r.code !== 0 && auth && auth.token && /^https?:\/\//.test(u) && AUTH_ERROR.test(r.stdout + r.stderr)) r = await run(null, args, [...pre, ...authArgs(auth)], CLONE_TIMEOUT);
+  return r.code === 0 ? { ok: true, output: out(r) } : { ok: false, error: out(r) || 'git clone에 실패했습니다' };
 }
 
 /**
@@ -140,4 +186,4 @@ async function latestTag(repo) {
   return { ok: true, latest: `v${ma}.${mi}.${pa}`, suggestions: { patch: `v${ma}.${mi}.${pa + 1}`, minor: `v${ma}.${mi + 1}.0`, major: `v${ma + 1}.0.0` } };
 }
 
-module.exports = { summary, fetchStatus, pull, commitAndPush, latestTag, parseStatus };
+module.exports = { summary, fetchStatus, pull, commitAndPush, latestTag, parseStatus, inspectDir, clone, sameRepoUrl };

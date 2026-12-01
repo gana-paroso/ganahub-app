@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PHP 관리 · GanaHub</title>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="toss.css">
+</head>
+<body data-nav="php">
+<aside class="app-side" id="side"></aside>
+<main class="app-main t-main sp" id="v" aria-live="polite"></main>
+
+<script src="app.js"></script>
+<script>
+/* PHP 프로젝트(이 PC), 연동 프로젝트의 공통 메모(공유폴더), 전역 설정의 PHP 버전·VS Code를 한 화면에서 다룬다. */
+const $ = id => document.getElementById(id);
+let P = [], OPT = { linkable: [], linkError: "", git: [], versions: [], hasIde: false, suggestPort: 8100 }, loaded = false, loadErr = "";
+let view = "list", cur = null, dtab = "info", msub = "personal", term = "", pmEdit = false, F = null, COMMON = {} /* 연동 프로젝트별 공통 메모 */;
+let RUN = {} /* 실행 중인 서버: { id: { port, startedAt } } */, LOG = {} /* 프로젝트별 서버 로그 */, runBusy = false, logQueued = false;
+let DS = null /* 소스 동기화: 로컬 폴더 상태 */, G = null /* Git: { s: 요약, f: 원격 확인 결과, checked: Set(경로), tag, msg, text, tagText } */, SMSG = null /* 내려받기 결과 */, gtab = "pull", busy = "", busyAt = 0, busyTimer = null;
+const proj = () => P.find(p => p.id === cur);
+const nameOf = (arr, id) => (!id ? "" : (arr.find(x => x.id === id) || {}).name || "(삭제된 연결)");
+const memoHtml = t => t.split("\n").map(l => { const h = l.match(/^(#{1,2}) (.*\S.*)$/); return h ? `<h${h[1].length + 2}>${esc(h[2].trim())}</h${h[1].length + 2}>` : /^\s*-{3,}\s*$/.test(l) ? "<hr>" : `<div class="ln">${esc(l)}</div>`; }).join("");
+const hd = (title, lead, extra) => `<div class="t-top"><div><h1>${title}${extra || ""}</h1><p class="t-lead">${lead}</p></div></div>`;
+const seg = (id, items, cur) => `<div class="t-seg" id="${id}" role="tablist">${items.map(([k, l]) => `<button type="button" role="tab" data-k="${k}" aria-selected="${k === cur}">${l}</button>`).join("")}</div>`;
+const kv = (k, v, extra) => `<div class="kv-row"><span class="k">${k}</span><span class="v">${v || '<span class="muted">—</span>'}</span>${extra || "<span></span>"}</div>`;
+const fail = e => toast(e.message || String(e));
+const fsCls = st => (st === "??" || st === "A" ? "A" : st === "D" ? "D" : "M");
+const fsLabel = { A: "신규", D: "삭제", M: "수정" };
+/** 비밀번호가 들어 있기 쉬운 .env 파일인지. (.env.example 같은 견본 파일은 제외) */
+const isEnv = path => { const n = path.split("/").pop(); return /^[.]env([.].+)?$/.test(n) && !/[.](example|sample|dist)$/.test(n); };
+const isConflict = st => /U|^AA$|^DD$/.test(st);
+/** 권장 포트(8000~8999)를 벗어나면 안내 문구를 돌려준다. 막지는 않는다. */
+const portHint = v => (v !== "" && (+v < 8000 || +v > 8999) ? "권장 범위(8000~8999)를 벗어났어요" : "권장 범위 8000~8999");
+
+/* ───── 목록 ───── */
+function vList() {
+  const lead = "내 PC의 PHP 프로젝트를 등록해 두고 VS Code로 바로 열어요.";
+  if (!loaded) return hd("PHP 관리", lead) + (loadErr ? `<section class="t-card"><div class="t-empty">${esc(loadErr)}<br><button class="btn" type="button" data-a="reload">다시 시도</button></div></section>` : "");
+  const t = term.toLowerCase(), rows = P.filter(p => !t || p.name.toLowerCase().includes(t));
+  return hd("PHP 관리", lead) + `
+  <form class="t-search wide" id="sf" role="search"><div class="search-box"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+    <input class="input" id="q" type="search" value="${esc(term)}" placeholder="PHP 프로젝트명으로 찾기" aria-label="PHP 프로젝트 검색" autocomplete="off"></div>
+    <button class="btn t-cta" type="submit">검색</button>${term ? '<button class="btn" type="button" data-a="reset">초기화</button>' : ""}
+    <div class="t-acts"><button class="btn t-cta" type="button" data-a="add">+ PHP 프로젝트 등록</button></div></form>
+  <section class="t-card"><div class="t-head">등록된 프로젝트<span class="num">${rows.length}개</span></div><div class="t-list">` + (rows.length ? rows.map(p => `
+    <div class="t-ide" data-id="${esc(p.id)}"><div><span class="ty ide-vscode">:${p.port}</span></div><div><div class="t-name"><a href="#" data-a="detail">${esc(p.name)}</a></div><div class="t-sub">${RUN[p.id] ? '<i class="fs A">실행 중</i> ' : ""}${esc(p.version)} · ${p.linked ? `연동 프로젝트 · ${esc(p.linked)}` : "연동 프로젝트 없음"}</div></div>
+      <span class="t-acts">${RUN[p.id] ? `<button class="t-go del" type="button" data-a="stop" title="서버 중지" aria-label="서버 중지">${icon("stop")}</button>` : `<button class="t-go run" type="button" data-a="start" title="서버 실행" aria-label="서버 실행">${icon("play")}</button>`}<button class="t-go" type="button" data-a="browser"${RUN[p.id] ? "" : " disabled"} title="${RUN[p.id] ? "" : "서버를 실행하면 열 수 있어요"}">브라우저 열기</button><button class="t-go" type="button" data-a="syncgo">소스 동기화</button><button class="t-go" type="button" data-a="detail">상세보기</button><button class="t-go" type="button" data-a="open">VS Code</button><button class="t-go" type="button" data-a="edit">수정</button><button class="t-go del" type="button" data-a="del">삭제</button></span></div>`).join("")
+    : `<div class="t-empty">${term ? "검색 결과가 없어요." : "등록된 PHP 프로젝트가 없어요."}<br>${term ? "" : "오른쪽 위의 ‘PHP 프로젝트 등록’으로 시작해 보세요."}</div>`) + `</div></section>`;
+}
+
+/* ───── 상세 ───── */
+/** 연동 프로젝트의 공통 메모와 도메인 정보(공유폴더 config.json)를 한 번만 불러온다. */
+function loadCommon(name) {
+  if (!name || COMMON[name]) return;
+  COMMON[name] = { loading: true };
+  api.projects.detail(name).then(d => { COMMON[name] = { memo: d.memo, at: d.memoUpdatedAt, domains: d.domains }; }).catch(e => { COMMON[name] = { error: e.message }; }).finally(() => { if (view === "detail" && (dtab === "domain" || (dtab === "memo" && msub === "common"))) draw(true); });
+}
+/** 연동 프로젝트(프로젝트 관리)에 등록된 도메인 정보. 수정은 프로젝트 관리에서 한다. */
+function domainBody(p) {
+  const head = `<div class="t-head">도메인 정보${p.linked ? `<span>${esc(p.linked)} 기준</span>` : ""}</div>`;
+  if (!p.linked) return `<div class="t-pad">${head}<div class="t-empty">연동 프로젝트가 없어서 도메인 정보가 없어요.<br>수정에서 연동 프로젝트를 선택해 주세요.<br><button class="btn" type="button" data-a="edit">수정으로 이동</button></div></div>`;
+  loadCommon(p.linked);
+  const c = COMMON[p.linked] || {};
+  if (c.loading) return `<div class="t-pad">${head}<div class="t-empty">도메인 정보를 불러오는 중이에요…</div></div>`;
+  if (c.error) return `<div class="t-pad">${head}<div class="t-empty">${esc(c.error)}</div></div>`;
+  return `<div class="t-pad">${head}` + (c.domains.length
+    ? c.domains.map((d, i) => kv(esc(d.label || "(이름 없음)"), `<span class="num">${esc(d.url)}</span>`, `<button class="t-go" type="button" data-a="opendomain" data-i="${i}" aria-label="${esc(d.label)} 바로가기">바로가기${icon("external", 14)}</button>`)).join("")
+    : `<div class="t-empty">등록된 도메인이 없어요.</div>`)
+    + `<div class="t-acts end" style="margin-top:20px"><button class="btn" type="button" data-a="gocommon">프로젝트 관리에서 수정</button></div></div>`;
+}
+function vDetail() {
+  const p = proj();
+  let body = "";
+  if (dtab === "sync") body = "";
+  else if (dtab === "domain") body = domainBody(p);
+  else if (dtab === "info") body = `<div class="t-pad"><div class="t-head">프로젝트 상세</div>
+    ${kv("PHP 프로젝트명", esc(p.name))}${kv("연동 프로젝트", esc(p.linked))}${kv("PHP 버전", esc(p.version))}
+    ${kv("로컬 경로", `<span class="num">${esc(p.local)}</span>`, `<button class="t-go" type="button" data-a="openpath">디렉토리 열기</button>`)}
+    ${kv("문서 루트", p.docroot ? `<span class="num">${esc(p.docroot)}</span>` : "")}${kv("로컬 실행 포트", `<span class="num">${p.port}</span>`)}
+    ${kv("Git 저장소 URL", esc(p.gitUrl))}${kv("Git 계정", esc(nameOf(OPT.git, p.gitConn)))}</div>`;
+  else {
+    const sub = seg("ms", [["personal", "개인 메모"], ["common", "공통 메모"]], msub);
+    if (msub === "common") {
+      loadCommon(p.linked);
+      const c = COMMON[p.linked] || {};
+      body = `<div class="t-pad"><div class="t-head">공통 메모${p.linked ? `<span>${esc(p.linked)} 기준</span>` : ""}</div>${sub}` + (!p.linked ? `<div class="t-empty">연동 프로젝트가 없어서 공통 메모가 없어요.</div>`
+        : c.loading ? `<div class="t-empty">공통 메모를 불러오는 중이에요…</div>`
+        : c.error ? `<div class="t-empty">${esc(c.error)}</div>` : c.memo.trim() ? `<div class="memo">${memoHtml(c.memo)}</div>` : `<div class="t-empty">작성된 공통 메모가 없어요.</div>`)
+        + (p.linked ? `<div class="t-acts end" style="margin-top:20px"><button class="btn" type="button" data-a="gocommon">프로젝트 관리에서 수정</button></div>` : "") + `</div>`;
+    } else body = `<div class="t-pad"><div class="t-head">개인 메모<span>이 PC, 이 개발자 전용이에요</span>${pmEdit ? "" : '<button class="btn btn-sm" type="button" data-a="pmedit">수정</button>'}</div>${sub}` + (pmEdit
+      ? `<p class="t-sub" style="margin:0 0 12px"><code># 큰 제목</code> <code>## 작은 제목</code> <code>---</code> 구분선 · 저장하면 적용돼요.</p><textarea class="textarea memo-edit" id="pm" placeholder="이 PC, 이 프로젝트만을 위한 메모를 적어 두세요.">${esc(p.memo)}</textarea>`
+      : p.memo.trim() ? `<div class="memo">${memoHtml(p.memo)}</div>` : `<div class="t-empty">작성된 메모가 없어요.<br><button class="btn btn-sm" type="button" data-a="pmedit">메모 작성</button></div>`) + `</div>`;
+  }
+  return hd(esc(p.name), "등록한 PHP 프로젝트의 설정이에요.") + `<div class="t-row-ctl">${seg("dt", [["info", "프로젝트 상세"], ["domain", "도메인 정보"], ["memo", "메모"], ["sync", "소스 동기화"]], dtab)}
+    <div class="t-acts"><button class="btn" type="button" data-a="list">목록</button><button class="btn" type="button" data-a="edit">수정</button><button class="btn t-cta" type="button" data-a="open">VS Code로 열기</button></div></div>
+    ${dtab === "sync" ? syncPanel(p) : `<section class="t-card">${body}</section>`}${dtab === "info" ? serverCard(p) : ""}` + (pmEdit ? `<div class="t-bar"><span class="dirty">수정하는 중이에요</span><button class="btn" type="button" data-a="pmcancel">취소</button><button class="btn t-cta" type="button" data-a="pmsave">저장</button></div>` : "");
+}
+
+/* ───── 등록·수정 ───── */
+function vForm() {
+  const f = F;
+  const optN = (arr, v, none) => (none ? `<option value="">${none}</option>` : "") + (v && !arr.includes(v) ? [v, ...arr] : arr).map(x => `<option${x === v ? " selected" : ""}>${esc(x)}</option>`).join("");
+  const optI = (arr, v, none) => `<option value="">${none}</option>` + (v && !arr.some(x => x.id === v) ? `<option value="${esc(v)}" selected>(삭제된 연결)</option>` : "") + arr.map(x => `<option value="${esc(x.id)}"${x.id === v ? " selected" : ""}>${esc(x.name)}</option>`).join("");
+  return hd(f.id ? "PHP 프로젝트 수정" : "PHP 프로젝트 등록", "연동 프로젝트와 Git 저장소를 연결해 두면 소스를 내려받을 수 있어요.") + `
+  <div class="t-row-ctl"><span></span><div class="t-acts"><button class="btn" type="button" data-a="${f.id ? "detail" : "list"}">${f.id ? "상세화면" : "목록"}</button></div></div>
+  <section class="t-card t-pad"><div class="t-head">기본 정보</div><div class="t-grid">
+    <label class="fld wide2">PHP 프로젝트명 *<input class="input" data-f="name" value="${esc(f.name)}" placeholder="예: A시청 포털" autocomplete="off"></label>
+    <label class="fld wide2">연동 프로젝트<select class="input" data-f="linked">${optN(OPT.linkable, f.linked, "선택 안 함")}</select>${OPT.linkError ? `<em class="hint">공유폴더를 읽지 못해 목록이 비어 있어요: ${esc(OPT.linkError)}</em>` : ""}</label>
+    <label class="fld wide2">PHP 버전 *<select class="input" data-f="version">${OPT.versions.length || f.version ? optN(OPT.versions, f.version) : '<option value="">(전역 설정에서 PHP 버전을 먼저 등록해 주세요)</option>'}</select><em class="hint">전역 설정의 PHP 버전 목록이에요</em></label>
+    <label class="fld wide2">로컬 경로 *<span class="pw"><input class="input" data-f="local" value="${esc(f.local)}" placeholder="D:\\dev\\my-php-project" autocomplete="off"><button class="btn" type="button" data-a="browse">찾아보기</button></span><em class="hint">소스가 바로 들어갈 폴더예요. 아직 없어도 등록할 수 있어요</em></label>
+    <label class="fld wide2">문서 루트<input class="input" data-f="docroot" value="${esc(f.docroot)}" placeholder="예: public (비우면 로컬 경로 전체)" autocomplete="off"><em class="hint">서버가 열 폴더로, 로컬 경로 아래의 상대 경로예요. Laravel 같은 프레임워크는 보통 public 이에요</em></label>
+    <label class="fld wide2">로컬 실행 포트 *<input class="input" data-f="port" id="port" type="number" min="1024" max="65535" value="${esc(f.port)}" autocomplete="off"><em class="hint" id="phint">${portHint(f.port)}</em></label>
+  </div>
+  <h3 class="t-h3">연동 정보</h3>
+  <div class="grp"><div class="grp-h"><span class="ty git">Git</span>소스 저장소</div><div class="t-grid">
+    <label class="fld">Git 저장소 URL<input class="input" data-f="gitUrl" value="${esc(f.gitUrl)}" placeholder="https://github.com/org/repo.git" autocomplete="off"></label>
+    <label class="fld">Git 계정<select class="input" data-f="gitConn">${optI(OPT.git, f.gitConn, "미연결")}</select></label></div></div>
+  </section>
+  <div class="t-bar"><span class="dirty"></span><button class="btn" type="button" data-a="${f.id ? "detail" : "list"}">취소</button><button class="btn t-cta" type="button" data-a="save">저장</button></div>`;
+}
+
+
+/* ───── 로컬 서버 ───── */
+const hhmm = ms => { const d = new Date(ms), p = n => String(n).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
+/** 서버 상태, 실행·중지·브라우저 열기, 실시간 서버 로그. */
+function serverCard(p) {
+  const r = RUN[p.id], buf = LOG[p.id] || [];
+  return `<section class="t-card t-pad"><div class="t-head">로컬 서버<span>${r ? `실행 중 · ${hhmm(r.startedAt)}부터` : "중지됨"}</span><span class="t-acts">${r ? `<button class="btn btn-sm" type="button" data-a="browser">브라우저 열기</button><button class="btn btn-sm" type="button" data-a="stop" title="중지" aria-label="중지">${icon("stop")}</button>` : `<button class="btn btn-sm t-cta" type="button" data-a="start" title="실행" aria-label="실행">${icon("play")}</button>`}</span></div>
+    ${kv("주소", `<span class="num">http://127.0.0.1:${p.port}/</span>`)}${kv("문서 루트", `<span class="num">${esc(p.docroot || "(로컬 경로 전체)")}</span>`)}
+    <div class="t-head" style="margin-top:14px">서버 로그<button class="btn btn-sm" type="button" data-a="clearlog">비우기</button></div>
+    <pre class="log" id="plog">${buf.length ? esc(buf.join("\n")) : "아직 로그가 없어요"}</pre></section>`;
+}
+/** 서버 로그 창만 갱신한다. (전체를 다시 그리지 않아서 스크롤이 튀지 않고, 요청이 몰려도 프레임당 한 번만 그린다) */
+function showLog() {
+  if (logQueued) return;
+  logQueued = true;
+  requestAnimationFrame(() => {
+    logQueued = false;
+    const pre = $("plog"); if (!pre || view !== "detail" || dtab !== "info") return;
+    const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
+    pre.textContent = (LOG[cur] || []).join("\n") || "아직 로그가 없어요";
+    if (atBottom) pre.scrollTop = pre.scrollHeight;
+  });
+}
+/** 서버가 남긴 최근 로그를 읽어 온다. (다른 화면에 갔다 오거나 앱을 다시 열어도 이어서 볼 수 있다) */
+async function loadLog(id) { try { LOG[id] = (await api.php.status(id)).log; } catch { /* 로그를 못 읽어도 화면은 쓸 수 있다 */ } if (cur === id && view === "detail") draw(true); }
+api.onPhpLog(({ id, line }) => { const b = LOG[id] || (LOG[id] = []); b.push(line); if (b.length > 500) b.shift(); if (id === cur) showLog(); });
+api.onPhpState(s => {
+  if (s.running) RUN[s.id] = { port: s.port, startedAt: s.startedAt };
+  else { delete RUN[s.id]; if (s.unexpected) toast("PHP 서버가 종료되었어요. 서버 로그를 확인해 주세요"); }
+  draw(true);
+});
+
+/* ───── 소스 동기화 ───── */
+const card = html => `<section class="t-card"><div class="t-empty">${html}</div></section>`;
+const spinCard = text => `<section class="t-card"><div class="loading" role="status" style="padding:16px 20px"><div class="bar"><i></i></div><p class="field-msg" style="margin-top:12px">${text}</p></div></section>`;
+const smsg = () => (SMSG ? `<div class="notice${SMSG.ok ? "" : " neg"}" style="margin:0 0 14px;white-space:pre-wrap">${esc(SMSG.text)}</div>` : "");
+/** 로컬 폴더 상태에 따라 내려받기 / 중단 안내 / Git 화면 중 하나를 보여 준다. */
+function syncPanel(p) {
+  if (!p.gitUrl) return card(`Git 저장소 정보가 등록되어 있지 않아요.<br>수정에서 Git 저장소 URL을 등록해 주세요.<br><button class="btn" type="button" data-a="edit">수정으로 이동</button>`);
+  if (!DS || DS.loading) return spinCard("로컬 폴더 상태를 확인하고 있어요…");
+  if (DS.error) return card(`${esc(DS.error)}<br><button class="btn" type="button" data-a="greload">다시 읽기</button>`);
+  if (DS.state === "missing" || DS.state === "empty") return `<section class="t-card t-pad"><div class="t-head">소스 내려받기</div>${smsg()}
+    <p class="t-sub" style="margin:0 0 12px">${DS.state === "missing" ? "로컬 폴더가 아직 없어요." : "로컬 폴더가 비어 있어요."} 아래 저장소를 이 폴더에 바로 내려받아요. (저장소 이름의 하위 폴더는 만들지 않아요)</p>
+    ${kv("Git 저장소 URL", `<span class="num">${esc(p.gitUrl)}</span>`)}${kv("내려받을 폴더", `<span class="num">${esc(p.local)}</span>`)}
+    <div class="t-acts end" style="margin-top:14px"><button class="btn t-cta" type="button" data-a="clone">소스 내려받기</button></div></section>`;
+  if (DS.state === "notrepo") return card(`<b>내려받을 수 없어요</b><br>로컬 폴더에 파일이 있지만 Git 저장소가 아니에요. 파일을 덮어쓰지 않도록 중단했어요.<br>폴더를 비우거나 다른 경로로 바꿔 주세요.<br><span class="num">${esc(p.local)}</span><br><button class="btn" type="button" data-a="openpath">디렉토리 열기</button> <button class="btn" type="button" data-a="edit">수정으로 이동</button>`);
+  if (!DS.sameRemote) return card(`<b>등록한 저장소와 달라요</b><br>이 폴더의 원격 주소가 등록한 Git 저장소 URL과 달라서 중단했어요.<br>등록: <span class="num">${esc(p.gitUrl)}</span><br>폴더: <span class="num">${esc(DS.remote || "(origin 없음)")}</span><br><button class="btn" type="button" data-a="edit">수정으로 이동</button>`);
+  return gitPanel(p);
+}
+function gitPanel(p) {
+  if (!G) return spinCard("저장소 정보를 읽고 있어요…");
+  if (G.error) return card(`${esc(G.error)}<br><button class="btn" type="button" data-a="greload">다시 읽기</button>`);
+  const s = G.s, f = G.f, repo = p.gitUrl.split("/").pop().replace(/[.]git$/, "");
+  const behind = f && f.ok ? f.behind : s.behind, incoming = f && f.ok ? f.incoming : [], files = s.changedFiles, sel = files.filter(x => G.checked.has(x.path));
+  const conflicts = files.filter(x => isConflict(x.status)), envs = files.filter(x => isEnv(x.path));
+  const sync = !s.upstream ? "원격 추적 브랜치가 없어요" : f && f.ok ? (behind ? `원격보다 ${behind}개 뒤처짐` : "최신 상태") : `${behind ? `원격보다 ${behind}개 뒤처짐` : "최신 상태"} (마지막 확인 기준)`;
+  const info = `${smsg()}<section class="t-card t-pad"><div class="t-head"><span class="repo">${esc(repo)}<span class="ty git">${esc(nameOf(OPT.git, p.gitConn) || "Git")}</span></span><span class="t-acts"><button class="btn btn-sm" type="button" data-a="copy">URL 복사</button><button class="btn btn-sm" type="button" data-a="check">원격 변경사항 확인</button></span></div>
+    <div class="t-sub num" style="margin:0 0 14px">${esc(p.gitUrl)}</div>
+    <div class="repo-grid"><div><span>현재 브랜치</span><b class="num">${esc(s.branch)}</b></div><div><span>원격 동기화</span><b>${esc(sync)}</b></div><div><span>작업 트리</span><b>${s.uncommitted ? `변경 ${s.uncommitted}개` : "깨끗함"}</b></div><div><span>마지막 커밋</span><b class="num">${s.lastCommit ? `${esc(s.lastCommit.hash)} · ${esc(s.lastCommit.when.slice(5, 10))}` : "—"}</b></div></div>
+    ${conflicts.length ? `<div class="notice neg" style="margin-top:14px;white-space:pre-wrap"><span><b>충돌한 파일이 ${conflicts.length}개 있어요</b> VS Code에서 충돌을 해결하고 커밋해 주세요.\n${conflicts.map(x => esc(x.path)).join("\n")}</span></div>` : ""}</section>`;
+  const note = G.msg ? `<div class="notice${G.msg.ok ? "" : " neg"}" style="margin:0 0 14px;white-space:pre-wrap">${esc(G.msg.text)}</div>` : "";
+  const pull = `${note}<div class="t-acts" style="margin-bottom:14px">${behind ? '<button class="btn t-cta" type="button" data-a="pull">Pull 실행</button>' : ""}${G.msg && G.msg.diverged ? '<button class="btn" type="button" data-a="mergepull">병합해서 받기</button>' : ""}<span class="t-sub" style="align-self:center">upstream: ${esc(s.upstream || "없음")}</span></div>
+    ${f && !f.ok ? `<div class="notice neg" style="white-space:pre-wrap">${esc(f.error)}</div>`
+    : incoming.length ? `<div class="commits"><div class="t-head">받아올 커밋 <span class="num">${incoming.length}개</span></div>${incoming.map(c => `<div class="cm"><b class="num">${esc(c.hash)}</b><span>${esc(c.message)}</span><em>${esc(c.author)} · ${esc(c.when)}</em></div>`).join("")}</div>`
+    : behind ? `<div class="notice"><span><b>받아올 커밋이 ${behind}개 있어요</b> Pull 실행으로 받아올 수 있어요.</span></div>`
+    : f ? `<div class="notice"><span><b>이미 최신이에요</b> 받아올 커밋이 없어요.</span></div>` : `<div class="notice"><span>‘원격 변경사항 확인’을 누르면 원격의 최신 상태를 확인해요.</span></div>`}`;
+  const tagHint = G.tag && G.tag.ok ? `최근 태그 ${esc(G.tag.latest)}` : "";
+  const push = `${note}${envs.length ? `<div class="notice neg" style="margin:0 0 14px"><span><b>.env 파일이 변경되어 있어요</b> 비밀번호가 올라가지 않도록 기본으로 선택하지 않았어요. 꼭 필요할 때만 직접 선택해 주세요.</span></div>` : ""}
+    <div class="pushhead"><label class="chk"><input type="checkbox" id="all"${sel.length === files.length && files.length ? " checked" : ""}> <span>전체 선택 <em class="num">${sel.length}/${files.length}</em></span></label></div>
+    <div class="commits files">${files.length ? files.map((x, i) => `<label class="cm"><input type="checkbox" data-fi="${i}"${G.checked.has(x.path) ? " checked" : ""}><span class="num">${esc(x.path)}</span><i class="fs ${fsCls(x.status)}">${fsLabel[fsCls(x.status)]}</i></label>`).join("") : '<div class="t-empty">변경된 파일이 없어요.</div>'}</div>
+    <div class="t-grid" style="margin-top:14px"><label class="fld">커밋 메시지<textarea class="textarea" id="cmsg" placeholder="예: 로그인 화면 수정" style="min-height:84px">${esc(G.text)}</textarea></label>
+      <div class="fld"><label for="tag">Tag (선택) <em class="hint">${tagHint}</em></label><input class="input" id="tag" value="${esc(G.tagText)}" placeholder="${G.tag && G.tag.ok ? `예: ${esc(G.tag.suggestions.patch)}` : "예: v1.0.1"}" autocomplete="off">${G.tag && G.tag.ok ? `<span class="t-acts"><span class="t-sub" style="align-self:center">자동 버전</span>${[["patch", "패치"], ["minor", "마이너"], ["major", "메이저"]].map(([k, l]) => `<button class="t-go" type="button" data-tag="${esc(G.tag.suggestions[k])}" title="${l} 버전 올리기">${esc(G.tag.suggestions[k])}</button>`).join("")}</span>` : ""}</div></div>
+    <div class="t-acts end" style="margin-top:14px"><button class="btn t-cta" type="button" data-a="push">Commit &amp; Push</button></div>`;
+  return info + `<section class="t-card t-pad">${seg("gt", [["pull", `Pull${behind ? ` <i class="bdg">${behind}</i>` : ""}`], ["push", `Commit &amp; Push${files.length ? ` <i class="bdg">${files.length}</i>` : ""}`]], gtab)}<div style="height:16px"></div>${gtab === "pull" ? pull : push}</section>`;
+}
+/** 탭을 열 때마다 로컬 폴더 상태를 새로 읽고, 저장소(주소 일치)면 Git 요약까지 읽는다. */
+async function loadSync() {
+  const p = proj(); G = null; DS = null;
+  if (!p || !p.gitUrl) return draw(true);
+  const id = p.id; DS = { loading: true }; draw(true);
+  try {
+    const d = await api.git.dirState(id);
+    if (cur !== id) return;
+    DS = d;
+    if (d.state === "repo" && d.sameRemote) {
+      const s = await api.git.summary(id);
+      if (cur !== id) return;
+      G = s.ok ? { s, f: null, checked: new Set(s.changedFiles.filter(x => !isEnv(x.path)).map(x => x.path)), tag: null, msg: null, text: "", tagText: "" } : { error: s.error };
+    }
+  } catch (e) { if (cur !== id) return; DS = { error: e.message }; }
+  draw(true);
+}
+async function loadTag() {
+  const id = cur; if (!G || !G.s || G.tag) return;
+  try { const t = await api.git.tag(id); if (cur === id && G) { G.tag = t.ok ? t : { ok: false }; draw(true); } } catch { if (G) G.tag = { ok: false }; }
+}
+/** 서버에 요청을 보내는 동안의 로딩 화면. 문구와 경과 시간을 보여 주고, 끝날 때까지 화면 전체를 막는다. */
+function setBusy(label) {
+  busy = label; busyAt = Date.now();
+  clearInterval(busyTimer);
+  busyTimer = setInterval(() => { const t = $("busyT"); if (t) t.textContent = `${Math.floor((Date.now() - busyAt) / 1000)}초 경과`; }, 1000);
+}
+function clearBusy() { busy = ""; clearInterval(busyTimer); busyTimer = null; }
+const busyHtml = () => `<div class="busy-ov" role="alert" aria-live="assertive"><div class="busy-box"><i class="spin" aria-hidden="true"></i><b>${esc(busy)}</b><span>끝날 때까지 기다려 주세요 · <em id="busyT">${Math.floor((Date.now() - busyAt) / 1000)}초 경과</em></span></div></div>`;
+/** Git 작업 하나를 실행한다. 실행하는 동안 화면을 잠그고, 끝나면 저장소 정보를 다시 읽는다. */
+async function gitDo(label, fn) {
+  if (busy) return;
+  setBusy(label); draw(true);
+  try { return await fn(); } catch (e) { G.msg = { ok: false, text: e.message }; }
+  finally {
+    try { const s = await api.git.summary(cur); if (s.ok) { G.s = s; const keep = new Set(s.changedFiles.map(x => x.path)); G.checked = new Set([...G.checked].filter(x => keep.has(x))); } } catch { /* 요약을 못 읽어도 결과 메시지는 보여 준다 */ }
+    clearBusy();
+    draw(true);
+  }
+}
+
+/* ───── 그리기·이벤트 ───── */
+function draw(keepScroll) {
+  const top = $("v").scrollTop;
+  $("v").innerHTML = { list: vList, detail: vDetail, form: vForm }[view]() + (busy ? busyHtml() : "");
+  $("v").scrollTop = keepScroll ? top : 0;
+  const plog = $("plog"); if (plog) plog.scrollTop = plog.scrollHeight; // 서버 로그는 항상 맨 아래(최신)부터 보여 준다
+  if (busy) document.querySelectorAll("#v button").forEach(b => { b.disabled = true; }); // 작업 중에는 모든 버튼을 잠근다
+}
+function go(v, o = {}) {
+  view = v; if ("dtab" in o) dtab = o.dtab; if ("pmEdit" in o) pmEdit = o.pmEdit;
+  if (v !== "detail" || o.dtab === "info") { DS = null; G = null; SMSG = null; gtab = "pull"; } // 다른 화면이나 다른 프로젝트로 가면 소스 동기화 상태를 버린다
+  draw();
+  if (v === "detail" && o.dtab === "info") loadLog(cur);
+}
+const blank = () => ({ id: "", name: "", linked: "", version: OPT.versions[0] || "", local: "", docroot: "", port: OPT.suggestPort, gitUrl: "", gitConn: "" });
+async function reload() {
+  try { [P, OPT, RUN] = await Promise.all([api.php.list(), api.php.options(), api.php.status()]); loaded = true; loadErr = ""; } catch (e) { loadErr = e.message; }
+  draw();
+}
+
+$("v").addEventListener("submit", e => { e.preventDefault(); term = $("q").value.trim(); draw(); });
+$("v").addEventListener("input", e => {
+  const t = e.target;
+  if (t.dataset.f) F[t.dataset.f] = t.value;
+  if (t.id === "port") $("phint").textContent = portHint(t.value);
+  if (t.id === "cmsg") G.text = t.value;
+  if (t.id === "tag") G.tagText = t.value;
+});
+$("v").addEventListener("change", e => {
+  const t = e.target;
+  if (["linked", "version", "gitConn"].includes(t.dataset.f)) F[t.dataset.f] = t.value;
+  if (t.id === "all") { G.checked = t.checked ? new Set(G.s.changedFiles.map(x => x.path)) : new Set(); draw(true); }
+  if (t.dataset.fi !== undefined) { const path = G.s.changedFiles[+t.dataset.fi].path; t.checked ? G.checked.add(path) : G.checked.delete(path); draw(true); }
+});
+$("v").addEventListener("click", async e => {
+  const t = e.target, a = t.closest("[data-a]")?.dataset.a, row = t.closest("[data-id]");
+  if (a === "detail" && t.closest("a")) e.preventDefault();
+  if (row && ["detail", "open", "edit", "del", "start", "stop", "browser", "syncgo"].includes(a)) cur = row.dataset.id;
+  if (t.closest("#dt [data-k]")) { dtab = t.closest("[data-k]").dataset.k; pmEdit = false; SMSG = null; if (dtab === "sync") { gtab = "pull"; loadSync(); return; } return draw(); }
+  if (t.closest("#gt [data-k]")) { gtab = t.closest("[data-k]").dataset.k; if (gtab === "push") loadTag(); return draw(true); }
+  if (t.closest("[data-tag]")) { G.tagText = t.closest("[data-tag]").dataset.tag; return draw(true); }
+  if (t.closest("#ms [data-k]")) { msub = t.closest("[data-k]").dataset.k; pmEdit = false; return draw(true); }
+  try {
+    switch (a) {
+      case "reload": return reload();
+      case "list": return go("list", { pmEdit: false });
+      case "add": F = blank(); return go("form");
+      case "reset": term = ""; return draw();
+      case "detail": return go("detail", { dtab: "info", pmEdit: false });
+      case "edit": F = { ...proj() }; return go("form");
+      case "open": { const p = proj(); await api.php.openIde(p.id); return toast(`VS Code로 ‘${p.name}’을 열어요`); }
+      case "del": {
+        const p = proj();
+        if (await confirmDialog({ title: `‘${p.name}’을 삭제할까요?`, desc: "이 PC의 등록 정보만 지워지고 소스 폴더는 그대로예요.", confirmLabel: "삭제", danger: true })) {
+          await api.php.remove(p.id); await reload();
+          toast(`‘${p.name}’을 삭제했어요`, async () => { try { const id = await api.php.save({ ...p, id: undefined }); await api.php.memo(id, p.memo); await reload(); } catch (err) { fail(err); } });
+        }
+        return;
+      }
+      case "openpath": return api.php.openPath(cur);
+      case "start": {
+        if (runBusy) return;
+        const p = proj(); runBusy = true; toast(`‘${p.name}’ 서버를 시작하는 중이에요…`);
+        try { const r = await api.php.start(p.id); toast(`‘${p.name}’ 서버를 시작했어요 (포트 ${r.port})`); }
+        catch (err) { fail(err); await loadLog(p.id); } // 실패해도 서버가 남긴 로그는 보여 준다
+        finally { runBusy = false; }
+        return;
+      }
+      case "stop": { const p = proj(); await api.php.stop(p.id); delete RUN[p.id]; draw(true); return toast(`‘${p.name}’ 서버를 중지했어요`); }
+      case "browser": return api.php.openBrowser(cur);
+      case "syncgo": DS = null; G = null; SMSG = null; gtab = "pull"; go("detail", { dtab: "sync", pmEdit: false }); return loadSync(); // 목록에서 바로 소스 동기화 탭으로
+      case "clearlog": await api.php.clearLog(cur); LOG[cur] = []; return draw(true);
+      case "greload": return loadSync();
+      case "copy": await api.copy(proj().gitUrl); return toast("주소를 복사했어요");
+      case "clone": {
+        if (busy) return;
+        setBusy("소스를 내려받는 중이에요…"); draw(true);
+        try { const r = await api.git.clone(cur); SMSG = { ok: r.ok, text: r.ok ? "소스를 내려받았어요" : r.error }; }
+        catch (err) { SMSG = { ok: false, text: err.message }; }
+        finally { clearBusy(); }
+        return loadSync();
+      }
+      case "check": return gitDo("원격 변경사항을 확인하는 중이에요…", async () => { G.msg = null; G.f = await api.git.check(cur); });
+      case "pull": case "mergepull": return gitDo("Pull 하는 중이에요…", async () => {
+        const r = await api.git.pull(cur, { ffOnly: a === "pull" });
+        G.msg = { ok: r.ok, text: r.ok ? r.output || "Pull을 완료했어요" : r.diverged ? `원격과 내 커밋이 갈라져 있어요. 병합해서 받으려면 ‘병합해서 받기’를 눌러 주세요.\n${r.error}` : r.error, diverged: !!r.diverged };
+        G.f = null;
+      });
+      case "push": {
+        const paths = [...G.checked], tag = G.tagText.trim();
+        if (!paths.length && !tag) return toast("커밋할 파일을 선택하거나 태그를 입력해 주세요");
+        if (paths.length && !G.text.trim()) return toast("커밋 메시지를 입력해 주세요");
+        return gitDo("Commit & Push 하는 중이에요…", async () => {
+          const r = await api.git.push(cur, { message: G.text, tag, files: paths });
+          G.msg = { ok: r.ok, text: r.ok ? r.output : r.error };
+          if (r.ok) { G.text = ""; G.tagText = ""; G.tag = null; G.f = null; }
+        }).then(() => { if (G && G.msg && G.msg.ok) loadTag(); });
+      }
+      case "opendomain": { const d = ((COMMON[proj().linked] || {}).domains || [])[+t.closest("[data-i]").dataset.i]; if (d) await api.openUrl(d.url); return; }
+      case "gocommon": location.href = "project-detail-toss.html?n=" + encodeURIComponent(proj().linked); return;
+      case "browse": { const dir = await api.pickFolder(); if (dir) { F.local = dir; draw(true); } return; }
+      case "pmedit": pmEdit = true; msub = "personal"; draw(true); return $("pm").focus();
+      case "pmcancel": pmEdit = false; return draw(true);
+      case "pmsave": {
+        const p = proj(), old = p.memo, text = $("pm").value;
+        await api.php.memo(p.id, text); p.memo = text; pmEdit = false; draw(true);
+        return toast("저장했어요", async () => { try { await api.php.memo(p.id, old); p.memo = old; draw(true); } catch (err) { fail(err); } });
+      }
+      case "save": {
+        if (!F.name.trim() || !F.version || !F.local.trim() || String(F.port).trim() === "") return toast("필수 항목을 모두 입력해 주세요");
+        const id = await api.php.save({ id: F.id || undefined, name: F.name, linked: F.linked, version: F.version, local: F.local, docroot: F.docroot, port: F.port, gitUrl: F.gitUrl, gitConn: F.gitConn });
+        await reload(); cur = id; toast("저장했어요"); return go("detail", { dtab: "info" });
+      }
+    }
+  } catch (err) { fail(err); }
+});
+reload();
+</script>
+</body>
+</html>

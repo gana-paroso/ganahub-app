@@ -11,9 +11,10 @@ const { createConnections } = require('./src/connections');
 const conntest = require('./src/conntest');
 const db = require('./src/db');
 const { createIde } = require('./src/ide');
+const { createPhp, iniOf, openInIde, docrootOf } = require('./src/php');
+const { createPhpServer } = require('./src/phpServer');
 const gitops = require('./src/git');
 const jenkins = require('./src/jenkins');
-const { createWorks } = require('./src/works');
 const projects = require('./src/projects');
 const directory = require('./src/directory');
 
@@ -26,7 +27,9 @@ const store = createStore(dataDir);
 const settings = createSettings(store);
 const connections = createConnections(store);
 const ide = createIde(store);
-const works = createWorks(store, settings);
+const php = createPhp(store);
+// PHP 내장 서버: 로그와 상태 변화(예기치 않은 종료 포함)를 화면으로 보낸다.
+const phpServer = createPhpServer({ onLog: (id, line) => win?.webContents.send('php:log', { id, line }), onState: s => win?.webContents.send('php:state', s) });
 
 const gotLock = app.requestSingleInstanceLock(); // 같은 설정 파일을 두 앱이 동시에 쓰지 않도록 하나만 허용
 if (!gotLock) app.quit(); // 두 번째 프로세스는 아래 ready 에서 창을 만들지 않고 바로 끝낸다 (만들면 창이 잠깐 떴다 사라진다)
@@ -54,6 +57,7 @@ app.whenReady().then(() => {
   updater.init(s => win?.webContents.send('update', s));
 });
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => { phpServer.stopAll(); }); // 앱을 끝내면 띄워 둔 PHP 서버도 함께 끝낸다 (트레이로 숨긴 동안에는 계속 실행)
 
 /* ---------- IPC: 결과를 { ok, data | error } 로 통일한다 ---------- */
 const handle = (channel, fn) => ipcMain.handle(channel, async (_e, ...args) => {
@@ -67,7 +71,13 @@ handle('settings:get', () => settings.get());
 handle('settings:saveShare', v => { settings.saveShare(v); readyAt = 0; }); // 접속정보가 바뀌면 다음 접근 때 다시 연결한다
 handle('settings:testShare', v => share.testConnection({ ...v, password: v.password || settings.reveal('share') })); // 입력란이 비어 있으면 저장된 비밀번호로 시험
 handle('settings:saveIde', list => settings.saveIde(list));
-handle('settings:saveWorks', v => settings.saveWorks(v));
+handle('settings:savePhpIde', exePath => settings.savePhpIde(exePath));
+// 프로젝트가 쓰는 PHP 버전을 목록에서 빼거나 이름을 바꾸면 그 프로젝트가 실행할 PHP 를 잃으므로 막는다.
+handle('settings:savePhpVersions', list => {
+  const keep = new Set((list || []).map(r => String(r.name || '').trim())), inUse = Object.entries(php.versionsInUse()).filter(([n]) => !keep.has(n));
+  if (inUse.length) throw new Error(`${inUse.map(([n, c]) => `‘${n}’은(는) ${c}개 PHP 프로젝트가 쓰고 있어요`).join('\n')}\n프로젝트의 PHP 버전을 먼저 바꿔 주세요`);
+  settings.savePhpVersions(list);
+});
 handle('settings:saveDbHosts', list => settings.saveDbHosts(list));
 handle('settings:reveal', kind => settings.reveal(kind));
 handle('file:exists', p => fileExists(p));
@@ -202,9 +212,79 @@ handle('ide:options', async () => {
   return { ides: settings.get().ide.map(i => ({ name: i.name, kind: ideKind(i.exePath) })), linkable, linkError, git: conns('git'), jenkins: connections.list().filter(c => c.type === 'jenkins').map(c => ({ id: c.id, name: c.name, url: connections.get(c.id).fields.url })) };
 });
 
-/** IDE 프로젝트의 Git 저장소 폴더. 폴더가 없으면 안내 문구로 예외. */
+/* ---------- PHP 관리 ---------- */
+handle('php:list', () => php.list());
+handle('php:get', id => php.get(id));
+// 실행 중인 서버가 쓰는 항목(경로, 문서 루트, PHP 버전, 포트)은 바꾸거나 지울 수 없다. 먼저 중지해야 한다.
+handle('php:save', v => {
+  if (v.id && phpServer.isRunning(v.id)) {
+    const old = php.get(v.id);
+    for (const [k, label] of [['local', '로컬 경로'], ['docroot', '문서 루트'], ['version', 'PHP 버전'], ['port', '포트']]) {
+      if (k in v && String(v[k] ?? '').trim() !== String(old[k])) throw new Error(`서버가 실행 중이라 ${label}을(를) 바꿀 수 없어요. 먼저 중지해 주세요`);
+    }
+  }
+  return php.save(v);
+});
+handle('php:remove', id => {
+  if (phpServer.isRunning(id)) throw new Error('서버가 실행 중이에요. 먼저 중지해 주세요');
+  return php.remove(id);
+});
+handle('php:start', id => {
+  const p = php.get(id), v = settings.get().php.find(x => x.name === p.version);
+  if (!v) throw new Error(`PHP 버전 ‘${p.version}’이(가) 전역 설정에 없어요. 전역 설정에서 등록하거나 프로젝트의 PHP 버전을 바꿔 주세요`);
+  return phpServer.start({ id, exePath: v.exePath, docroot: docrootOf(p.local, p.docroot), port: p.port });
+});
+handle('php:stop', id => phpServer.stop(id));
+handle('php:status', id => (id ? phpServer.status(id) : phpServer.runningAll())); // id 가 없으면 실행 중인 서버 전체
+handle('php:clearLog', id => phpServer.clearLog(id));
+// 저장된 포트로 주소를 만들어 연다. 화면에서 받은 주소는 쓰지 않는다.
+handle('php:openBrowser', id => {
+  if (!phpServer.isRunning(id)) throw new Error('서버가 실행 중이 아니에요');
+  return shell.openExternal(`http://127.0.0.1:${php.get(id).port}/`);
+});
+handle('php:memo', (id, text) => php.saveMemo(id, text));
+/** 등록·수정 폼의 선택 목록: 프로젝트 관리의 프로젝트, 연결 관리의 Git 계정, 전역 설정의 PHP 버전, 포트 제안값. */
+handle('php:options', async () => {
+  let linkable = [], linkError = '';
+  if (settings.share().ip) { try { linkable = await onShare(() => projects.list(root()))(); } catch (e) { linkError = e.message; } }
+  const s = settings.get();
+  return { linkable, linkError, git: connections.list().filter(c => c.type === 'git').map(c => ({ id: c.id, name: c.name })), versions: s.php.map(v => v.name), hasIde: !!s.phpIde.exePath, suggestPort: php.suggestPort() };
+});
+/** 전역 설정의 PHP 실행 IDE 경로. 없으면 안내 문구로 예외. */
+function phpIdeExe() {
+  const exe = settings.get().phpIde.exePath;
+  if (!exe) throw new Error('PHP 실행 IDE가 등록되어 있지 않아요. 전역 설정에서 VS Code를 등록해 주세요');
+  if (!fs.existsSync(exe)) throw new Error(`PHP 실행 IDE 파일을 찾을 수 없습니다: ${exe}`);
+  return exe;
+}
+handle('php:openIde', id => {
+  const p = php.get(id);
+  if (!fs.existsSync(p.local)) throw new Error(`로컬 경로를 찾을 수 없습니다: ${p.local}\n소스를 내려받은 뒤 열어 주세요`);
+  return openInIde(phpIdeExe(), p.local, { newWindow: true });
+});
+handle('php:openPath', async id => {
+  const p = php.get(id);
+  if (!fs.existsSync(p.local)) throw new Error(`로컬 경로를 찾을 수 없습니다: ${p.local}`);
+  const err = await shell.openPath(p.local); if (err) throw new Error(err);
+});
+// 저장된 PHP 버전의 php.ini 를 PHP 실행 IDE 로 연다. php.ini 가 아직 없으면 안내 문구로 예외.
+handle('php:openIni', async name => {
+  const v = settings.get().php.find(x => x.name === name);
+  if (!v) throw new Error('저장된 PHP 버전이 아니에요. 먼저 저장해 주세요');
+  if (!v.exists) throw new Error(`PHP 실행 파일을 찾을 수 없습니다: ${v.exePath}`);
+  const ide = phpIdeExe(), ini = await iniOf(v.exePath);
+  if (!ini) throw new Error('이 PHP는 php.ini를 읽고 있지 않아요. PHP 폴더의 php.ini-development 를 php.ini 로 복사하면 사용할 수 있어요');
+  await openInIde(ide, ini);
+  return ini;
+});
+
+/** id 로 IDE 프로젝트를 찾고, 없으면 PHP 프로젝트를 찾는다. (둘 다 같은 이름의 local, gitUrl, gitConn 을 가진다) */
+function projectOf(id) {
+  try { return ide.get(id); } catch { return php.get(id); }
+}
+/** 프로젝트의 Git 저장소 폴더. 폴더가 없으면 안내 문구로 예외. */
 function repoOf(id) {
-  const p = ide.get(id);
+  const p = projectOf(id);
   if (!fs.existsSync(p.local)) throw new Error(`로컬 저장소 경로를 찾을 수 없습니다: ${p.local}`);
   return p;
 }
@@ -222,7 +302,20 @@ const exclusive = fn => async (id, ...rest) => {
 };
 handle('git:summary', id => gitops.summary(repoOf(id).local));
 handle('git:check', exclusive(p => gitops.fetchStatus(p.local, gitAuth(p))));
-handle('git:pull', exclusive(p => gitops.pull(p.local, gitAuth(p))));
+handle('git:pull', exclusive((p, opts) => gitops.pull(p.local, gitAuth(p), opts)));
+// 처음 내려받기: 로컬 폴더가 아직 없을 수 있어 repoOf(폴더 존재 검사)를 거치지 않는다.
+handle('git:dirState', id => { const p = projectOf(id); return gitops.inspectDir(p.local, p.gitUrl); });
+handle('git:clone', async id => {
+  const p = projectOf(id);
+  if (!p.gitUrl) throw new Error('수정에서 Git 저장소 URL을 등록해 주세요');
+  if (gitBusy.has(id)) throw new Error('이 프로젝트의 다른 Git 작업이 실행 중이에요');
+  gitBusy.add(id);
+  try {
+    const s = await gitops.inspectDir(p.local, p.gitUrl);
+    if (s.state !== 'missing' && s.state !== 'empty') throw new Error('로컬 폴더에 이미 파일이 있어서 내려받을 수 없어요');
+    return await gitops.clone(p.gitUrl, p.local, gitAuth(p));
+  } finally { gitBusy.delete(id); }
+});
 handle('git:push', exclusive((p, v) => gitops.commitAndPush(p.local, { message: v.message, tag: v.tag, files: Array.isArray(v.files) ? v.files : undefined }, gitAuth(p))));
 handle('git:tag', id => gitops.latestTag(repoOf(id).local));
 
@@ -239,25 +332,3 @@ handle('jen:status', id => { const { c, job } = jenkinsOf(id); return jenkins.jo
 handle('jen:log', (id, n, start) => { const { c, job } = jenkinsOf(id); return jenkins.logSince(c, job, n, start); });
 handle('jen:detail', (id, n) => { const { c, job } = jenkinsOf(id); return jenkins.buildDetail(c, job, n); });
 handle('jen:build', id => { const { c, job } = jenkinsOf(id); return jenkins.triggerBuild(c, job); });
-
-/* ---------- 간편접수 (업무 포털) ---------- */
-handle('works:profile', () => works.profileStatus());
-// 연동 규격 파일(JSON)을 골라 이 PC에 저장한다. 취소하면 null.
-handle('works:importProfile', async () => {
-  const r = await dialog.showOpenDialog(win, { title: '연동 규격 파일 선택', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
-  if (r.canceled) return null;
-  let obj;
-  try {
-    const text = fs.readFileSync(r.filePaths[0], 'utf8');
-    obj = JSON.parse(text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text);
-  } catch { throw new Error('규격 파일을 읽을 수 없어요. 올바른 JSON 파일인지 확인해 주세요'); }
-  works.importProfile(obj);
-  return works.profileStatus();
-});
-handle('works:test', v => works.test(v));
-handle('works:contracts', () => works.contracts());
-handle('works:register', v => works.register(v));
-handle('works:open', url => {
-  if (!works.isOwnUrl(url)) throw new Error('설정한 업무 포털 주소의 링크만 열 수 있어요');
-  return shell.openExternal(String(url));
-});
