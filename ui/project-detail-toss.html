@@ -58,6 +58,31 @@ const memoHtml = t => t.split("\n").map(l => {
 }).join("");
 const head = (t, extra) => `<div class="t-head">${t}${extra || ""}</div>`;
 const editBtn = '<button class="btn btn-sm" type="button" data-edit>수정</button>';
+const findBox = `<div class="memo-find"><input class="input" type="search" id="memoQ" placeholder="메모에서 찾기 (Enter)" aria-label="메모에서 찾을 단어"><output id="memoN"></output>
+  <button class="btn btn-sm" type="button" data-find="-1">이전</button><button class="btn btn-sm" type="button" data-find="1">다음</button></div>`;
+let hit = -1; // 지금 보고 있는 검색 결과 순번
+
+/**
+ * 공통 메모에서 단어를 찾아 표시하고 해당 위치로 스크롤한다. (대소문자 구분 없음)
+ * @date 2026-12-22
+ * @author gana-paroso
+ * @param step 1 다음 결과, -1 이전 결과
+ */
+function findMemo(step) {
+  const q = $("memoQ").value.trim(), memo = $("card").querySelector(".memo");
+  let marks = memo.querySelectorAll("mark");
+  if (!marks.length && q) { // 새 검색어: 줄마다 일치하는 부분을 mark로 감싼다
+    const re = new RegExp("(" + q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "i");
+    memo.querySelectorAll(".ln, h3, h4").forEach(el => { el.innerHTML = el.textContent.split(re).map((t, i) => i % 2 ? `<mark>${esc(t)}</mark>` : esc(t)).join(""); });
+    marks = memo.querySelectorAll("mark"); hit = step > 0 ? -1 : 0;
+  }
+  if (!marks.length) { $("memoN").textContent = q ? "결과 없음" : ""; return; }
+  if (marks[hit]) marks[hit].classList.remove("on");
+  hit = (hit + step + marks.length) % marks.length;
+  marks[hit].classList.add("on");
+  marks[hit].scrollIntoView({ block: "center" });
+  $("memoN").textContent = `${hit + 1} / ${marks.length}`;
+}
 
 function draw() {
   document.querySelectorAll("[role=tab]").forEach(b => b.setAttribute("aria-selected", String(b.id === "t-" + tab)));
@@ -78,7 +103,7 @@ function draw() {
         <input class="input" data-i="${i}" data-k="u" value="${esc(d.u)}" placeholder="https://" aria-label="주소 ${i + 1}"><button class="icon-btn" type="button" data-del="${i}" aria-label="${i + 1}번 도메인 삭제">${icon("x")}</button></div>`).join("")}</div>
         <button class="btn btn-dashed" type="button" data-add>+ 도메인 추가</button>`;
   } else if (!editing) {
-    c.innerHTML = head("공통 메모", editBtn) + `<p class="t-sub" style="margin-bottom:16px">${rec.at ? "마지막 수정 " + rec.at : "아직 수정한 적이 없어요"}</p>` +
+    c.innerHTML = head("공통 메모", editBtn + `<div class="memo-row"><p class="t-sub">${rec.at ? "마지막 수정 " + rec.at : "아직 수정한 적이 없어요"}</p>${rec.memo.trim() ? findBox : ""}</div>`) +
       (rec.memo.trim() ? `<div class="memo">${memoHtml(rec.memo)}</div>` : `<div class="empty">작성된 메모가 없어요.<button class="btn btn-sm" type="button" data-edit>메모 작성</button></div>`);
   } else {
     c.innerHTML = head("공통 메모 수정") + `<p class="t-sub" style="margin:0 0 12px"><code># 큰 제목</code> <code>## 작은 제목</code> <code>---</code> 구분선 · # 뒤에는 공백이 필요하고, 저장하면 적용돼요.</p>
@@ -111,6 +136,7 @@ const stop = () => { editing = false; draft = null; draw(); };
 $("card").addEventListener("click", async e => {
   if (e.target.closest("[data-retry]")) return load();
   if (e.target.closest("[data-edit]")) return startEdit();
+  const f = e.target.closest("[data-find]"); if (f) return findMemo(+f.dataset.find);
   const o = e.target.closest("[data-open]");
   if (o) { try { await api.openUrl(rec.domains[+o.dataset.open].u); } catch (err) { toast(err.message); } return; }
   if (e.target.closest("[data-add]")) { draft.push({ l: "", u: "" }); draw(); return $("card").querySelector(`[data-i="${draft.length - 1}"]`).focus(); }
@@ -119,6 +145,13 @@ $("card").addEventListener("click", async e => {
 $("card").addEventListener("input", e => {
   if (e.target.dataset.k) draft[e.target.dataset.i][e.target.dataset.k] = e.target.value;
   else if (e.target.id === "memoTa") draft = e.target.value;
+  else if (e.target.id === "memoQ") { // 검색어가 바뀌면 이전 표시를 지운다
+    $("card").querySelectorAll(".memo mark").forEach(m => { const p = m.parentNode; m.replaceWith(m.textContent); p.normalize(); });
+    $("memoN").textContent = "";
+  }
+});
+$("card").addEventListener("keydown", e => { // 한글 조합 중의 Enter는 무시한다
+  if (e.target.id === "memoQ" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); findMemo(e.shiftKey ? -1 : 1); }
 });
 $("cancel").addEventListener("click", stop);
 

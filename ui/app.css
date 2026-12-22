@@ -69,6 +69,13 @@ body { flex-direction: row; min-height: calc(100vh / var(--ui-scale)); }
 .memo h3:first-child, .memo h4:first-child { margin-top: 0; }
 .memo hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .memo .ln { min-height: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.t-head:has(.memo-row) { flex-wrap: wrap; top: -8px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.t-head:has(.memo-row) [data-edit] { margin-left: auto; }
+.memo-row { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.memo-row .t-sub { font-weight: 500; }
+.memo-find { display: flex; align-items: center; gap: 6px; font-weight: 500; margin-left: auto; }
+.memo-find .input { width: 220px; height: 32px; }
+.memo mark.on { outline: 2px solid var(--accent); }
 .textarea.memo-edit { min-height: 360px; font-family: ui-monospace, Consolas, "Malgun Gothic", monospace; font-size: 14px; }
 .btn-dashed { border-style: dashed; width: 100%; justify-content: center; margin-top: 12px; height: 44px; color: var(--muted); }
 
