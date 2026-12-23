@@ -29,7 +29,7 @@ const NAV = [
 /** <aside id="side">에 로고와 6개 메뉴를 그린다. */
 (function renderSide() {
   const cur = document.body.dataset.nav;
-  document.getElementById("side").innerHTML = `<div class="side-in"><div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 12.5V11.5a4 4 0 0 1 4-4H36.5a4 4 0 0 1 4 4V24"/><path d="M7.5 23V36.5a4 4 0 0 0 4 4H36.5a4 4 0 0 0 4-4V34.5"/><path d="M24 20V14M20.2 22.8 14.5 21M27.8 22.8 33.5 21M21.5 27.2 17 33M26.5 27.2 31 33"/><circle cx="24" cy="24" r="3.5"/><g fill="currentColor" stroke="none"><circle cx="24" cy="14" r="3"/><circle cx="14.5" cy="21" r="3"/><circle cx="33.5" cy="21" r="3"/><circle cx="17" cy="33" r="3"/><circle cx="31" cy="33" r="3"/></g></svg></span><span class="brand-txt"><span class="brand-name">Gana<b>Hub</b></span><span class="ver">v1.0.0</span></span></div>
+  document.getElementById("side").innerHTML = `<div class="side-in"><div class="brand"><span class="brand-txt"><span class="brand-name">Gana<b>Hub</b></span><span class="ver">v1.0.0</span></span></div>
     <nav aria-label="주 메뉴">${NAV.map(n => n === "sep" ? '<div class="nav-sep"></div>'
       : `<a class="nav-item" href="${n[3]}" title="${n[1]}"${n[0] === cur ? ' aria-current="page"' : ""}>${icon(n[2])}<span>${n[1]}</span></a>`).join("")}</nav>
     </div>`;

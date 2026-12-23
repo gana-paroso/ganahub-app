@@ -5,8 +5,6 @@ body { flex-direction: row; min-height: calc(100vh / var(--ui-scale)); }
 .app-side { width: 232px; flex: none; background: var(--surface); box-shadow: var(--shadow); align-self: stretch; position: relative; z-index: 1; } /* 본문 높이만큼 늘려 바닥까지 닿게 */
 .side-in { position: sticky; top: 0; height: calc(100vh / var(--ui-scale)); display: flex; flex-direction: column; padding: 22px 0 16px; }
 .app-side .brand { padding: 0 20px; margin-bottom: 22px; gap: 10px; color: var(--accent-strong); }
-.app-side .brand-mark { width: 40px; height: 40px; border-radius: 0; background: none; color: var(--accent); flex: none; }
-.app-side .brand-mark svg { display: block; width: 100%; height: 100%; }
 .brand-txt { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
 .brand-name { font-size: 20px; line-height: 1; }
 .app-side nav { flex: 1; display: flex; flex-direction: column; gap: 2px; }

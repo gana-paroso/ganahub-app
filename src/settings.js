@@ -1,5 +1,6 @@
 // 전역 설정(global_settings.json). 기존 앱과 같은 파일·같은 필드 이름(snake_case)을 쓰고, 모르는 필드는 건드리지 않고 보존한다.
 const fs = require('fs');
+const path = require('path');
 const crypto = require('./crypto');
 const { validHost } = require('./db');
 
@@ -7,7 +8,7 @@ const FILE = 'global_settings.json';
 const DEFAULTS = {
   share_ip: '', share_name: '', share_id: '', share_password: '',
   ide_executables: [], favorite_projects: [],
-  php_ide_exe: '', php_versions: [], // PHP 관리: VS Code 실행 파일 1개와 PHP 버전별 php.exe 목록
+  php_project_path: '', // PHP 관리: PHP 프로젝트 JSON 이 모여 있는 NAS 폴더
   db_default_hosts: [] // DB 관리의 '접근 허용 IP' 기본값 (이 PC에만 저장)
 };
 
@@ -27,8 +28,7 @@ function createSettings(store, { encrypt, decrypt } = crypto) {
     return {
       share: { ip: s.share_ip, name: s.share_name, id: s.share_id, hasPassword: !!s.share_password },
       ide: s.ide_executables.map(i => ({ name: i.name || '', exePath: i.exe_path || '', exists: fileExists(i.exe_path) })),
-      phpIde: { exePath: s.php_ide_exe, exists: fileExists(s.php_ide_exe) },
-      php: s.php_versions.map(v => ({ name: v.name || '', exePath: v.exe_path || '', exists: fileExists(v.exe_path) })),
+      phpPath: s.php_project_path,
       dbHosts: s.db_default_hosts
     };
   }
@@ -51,29 +51,16 @@ function createSettings(store, { encrypt, decrypt } = crypto) {
     store.write(FILE, s);
   }
 
-
   /**
-   * PHP 실행 IDE(VS Code 실행 파일) 저장. 비우면 등록을 해제한다.
+   * PHP 프로젝트 폴더 경로 저장. 비우면 등록을 해제한다.
    * @author gana-paroso
-   * @since 2026-12-01
+   * @since 2026-12-22
    */
-  function savePhpIde(exePath) {
+  function savePhpPath(dir) {
+    const value = str(dir);
+    if (value && !path.isAbsolute(value)) throw new Error('PHP 프로젝트 경로는 전체 경로로 입력해 주세요 (예: \\\\서버\\공유\\폴더)');
     const s = load();
-    s.php_ide_exe = str(exePath);
-    store.write(FILE, s);
-  }
-
-  /**
-   * PHP 버전 목록 전체 교체. 이름·경로가 비었거나 이름이 겹치면 저장하지 않는다.
-   * @author gana-paroso
-   * @since 2026-12-01
-   */
-  function savePhpVersions(list) {
-    const rows = (list || []).map(r => ({ name: str(r.name), exe_path: str(r.exePath) }));
-    if (rows.some(r => !r.name || !r.exe_path)) throw new Error('버전명과 경로가 비어 있는 행이 있어요');
-    if (new Set(rows.map(r => r.name)).size !== rows.length) throw new Error('같은 이름의 PHP 버전이 있어요. 이름을 다르게 해 주세요');
-    const s = load();
-    s.php_versions = rows;
+    s.php_project_path = value;
     store.write(FILE, s);
   }
 
@@ -111,7 +98,7 @@ function createSettings(store, { encrypt, decrypt } = crypto) {
     return added;
   }
 
-  return { get, saveShare, saveIde, savePhpIde, savePhpVersions, saveDbHosts, reveal, share, favorites, toggleFavorite };
+  return { get, saveShare, saveIde, savePhpPath, saveDbHosts, reveal, share, favorites, toggleFavorite };
 }
 
 module.exports = { createSettings, fileExists };

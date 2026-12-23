@@ -8,6 +8,7 @@ GanaHub 는 아래 오픈소스를 포함합니다. 각 라이선스가 요구�
 |---|---|---|
 | Pretendard (Kil Hyung-jin) | 화면 글꼴 (`ui/fonts/PretendardVariable.woff2`) | SIL Open Font License 1.1 |
 | Lucide (Lucide Icons and Contributors) / Feather (Cole Bemis) | 화면 아이콘 (`ui/app.js`, `ui/*.html`의 SVG) | ISC / MIT |
+| Twemoji 문어 (Twitter, Inc and other contributors, https://github.com/jdecked/twemoji) | 앱·트레이 아이콘 (`build/icon.svg`, `build/icon.ico`) — 색을 파란색으로 바꿔 사용 | CC-BY 4.0 (https://creativecommons.org/licenses/by/4.0/) |
 | Electron 및 Chromium | 앱 실행 환경 | MIT 및 각 구성 요소 라이선스 (설치 폴더의 `LICENSE.electron.txt`, `LICENSES.chromium.html` 참고) |
 
 ## 앱에 함께 들어가는 npm 패키지

@@ -3,76 +3,50 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createStore } = require('../src/store');
-const { createPhp, parseIni, docrootOf } = require('../src/php');
+const { createPhp } = require('../src/php');
 
+const db = { host: '192.168.0.10', port: 3306, user: 'u', password: '비밀', name: 'd' };
 const setup = () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ganahub-php-'));
-  return { dir, php: createPhp(createStore(dir)), raw: () => JSON.parse(fs.readFileSync(path.join(dir, 'php_projects.json'), 'utf8')).php_projects };
+  const put = (name, v) => fs.writeFileSync(path.join(dir, name), typeof v === 'string' ? v : JSON.stringify(v, null, 2));
+  put('a.json', { id: 'a', rev: 3, name: '나', memo: '처음', sftp: { host: '', port: 22 }, prodDb: db, prodOnly: true, devDb: null, 새필드: 1 });
+  put('b.json', { id: 'b', name: '가', archived: true, prodOnly: false, devDb: db, domains: [{ label: '운영', url: 'https://x.example' }] });
+  put('store.json', { v: 1 });
+  return { dir, put, php: createPhp(() => dir, { user: () => 'me' }), raw: n => JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')) };
 };
-const proj = (extra = {}) => ({ name: 'A시청 포털', linked: 'A시청', version: 'PHP 8.2', local: 'D:/dev/a', gitUrl: 'https://git.example/a.git', gitConn: 'g1', port: 8100, ...extra });
 
-test('등록: snake_case 필드로 저장하고 화면 이름으로 돌려준다 (경로가 없어도 등록된다)', () => {
+test('목록: store.json 은 빼고, 보관은 뒤로, 깨진 파일은 따로 알리고, 비밀번호는 주지 않는다', async () => {
+  const { php, put } = setup();
+  put('c.json', '{ 깨짐');
+  const { items, broken } = await php.list();
+  assert.deepStrictEqual(items.map(p => p.id), ['a', 'b']);
+  assert.deepStrictEqual(broken, ['c']);
+  assert.ok(!JSON.stringify(items).includes('비밀'));
+  assert.strictEqual(items[0].sftp, null); // host 가 비어 있으면 SFTP 없음
+  assert.strictEqual(items[0].devDb, null); // prodOnly 면 운영 DB 를 같이 쓴다
+  assert.strictEqual(items[1].devDb.hasPassword, true);
+});
+
+test('비밀번호는 요청한 항목만 돌려주고, 폴더 밖이나 store.json 은 읽지 않는다', async () => {
+  const { php } = setup();
+  assert.strictEqual(await php.reveal('a', 'prodDb'), '비밀');
+  await assert.rejects(php.reveal('a', 'memo'), /알 수 없는/);
+  for (const bad of ['../a', 'store', '']) await assert.rejects(php.get(bad), /잘못된/, bad);
+  await assert.rejects(php.get('none'), /찾을 수 없습니다/);
+});
+
+test('메모 저장: memo, rev, updatedBy, updatedAt 만 바꾸고 나머지는 보존한다', async () => {
+  const { php, raw, dir } = setup();
+  const before = raw('a.json');
+  assert.strictEqual((await php.saveMemo('a', '# 새 메모', '처음')).memo, '# 새 메모');
+  const after = raw('a.json');
+  assert.match(after.updatedAt, /Z$/);
+  assert.deepStrictEqual(after, { ...before, memo: '# 새 메모', rev: 4, updatedBy: 'me', updatedAt: after.updatedAt });
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['a.json', 'b.json', 'store.json']); // 임시 파일이 남지 않는다
+});
+
+test('그 사이 메모가 바뀌었으면 덮어쓰지 않는다', async () => {
   const { php, raw } = setup();
-  const id = php.save(proj({ local: 'Z:/not/exist/yet' }));
-  assert.deepStrictEqual(Object.keys(raw()[0]).sort(), ['created_at', 'git_connection_id', 'git_url', 'id', 'linked_project', 'local_path', 'memo', 'name', 'php_version', 'port', 'updated_at']);
-  assert.deepStrictEqual(php.get(id), { id, name: 'A시청 포털', linked: 'A시청', version: 'PHP 8.2', local: 'Z:/not/exist/yet', docroot: '', gitUrl: 'https://git.example/a.git', gitConn: 'g1', port: 8100, memo: '' });
-});
-
-test('필수 항목과 포트 형식을 검사한다', () => {
-  const { php } = setup();
-  assert.throws(() => php.save(proj({ name: ' ' })), /프로젝트명/);
-  assert.throws(() => php.save(proj({ version: '' })), /PHP 버전/);
-  assert.throws(() => php.save(proj({ local: '' })), /로컬 경로/);
-  for (const bad of ['', 'abc', 80, 70000, 8100.5]) assert.throws(() => php.save(proj({ port: bad })), /포트/);
-  assert.doesNotThrow(() => php.save(proj({ port: 9500 }))); // 8000~8999 밖은 막지 않는다 (화면에서 경고만)
-});
-
-test('같은 로컬 경로·같은 포트는 막고, 자기 자신을 수정할 때는 허용한다', () => {
-  const { php } = setup();
-  const id = php.save(proj());
-  assert.throws(() => php.save(proj({ name: 'B', local: 'd:\\DEV\\a\\', port: 8101 })), /같은 로컬 경로/); // 대소문자·슬래시·끝 구분자 무시
-  assert.throws(() => php.save(proj({ name: 'B', local: 'D:/dev/b' })), /같은 포트/);
-  assert.doesNotThrow(() => php.save({ id, name: '이름 변경' }));
-  assert.strictEqual(php.get(id).name, '이름 변경');
-  assert.strictEqual(php.get(id).local, 'D:/dev/a'); // 보내지 않은 항목은 그대로
-});
-
-test('포트 제안: 8100부터, 쓰는 번호는 건너뛴다', () => {
-  const { php } = setup();
-  assert.strictEqual(php.suggestPort(), 8100);
-  php.save(proj({ port: 8100 }));
-  php.save(proj({ name: 'B', local: 'D:/dev/b', port: 8101 }));
-  assert.strictEqual(php.suggestPort(), 8102);
-});
-
-test('메모 저장, 사용 중인 버전 집계, 삭제', () => {
-  const { php, raw } = setup();
-  const a = php.save(proj()), b = php.save(proj({ name: 'B', local: 'D:/dev/b', port: 8101, version: 'PHP 7.4' }));
-  php.save(proj({ name: 'C', local: 'D:/dev/c', port: 8102 }));
-  php.saveMemo(a, '# 메모');
-  assert.strictEqual(php.get(a).memo, '# 메모');
-  assert.deepStrictEqual(php.versionsInUse(), { 'PHP 8.2': 2, 'PHP 7.4': 1 });
-  php.remove(b);
-  assert.strictEqual(raw().length, 2);
-  assert.throws(() => php.get(b), /찾을 수 없습니다/);
-  assert.throws(() => php.remove(b), /찾을 수 없습니다/);
-});
-
-test('php --ini 출력에서 php.ini 경로를 뽑는다', () => {
-  assert.strictEqual(parseIni('Configuration File (php.ini) Path: C:\\Windows\nLoaded Configuration File:         C:\\php\\php.ini\nScan for additional .ini files in: (none)\n'), 'C:\\php\\php.ini');
-  assert.strictEqual(parseIni('Loaded Configuration File:         (none)\n'), '');
-  assert.strictEqual(parseIni(''), '');
-});
-
-test('문서 루트: 비우거나 하위 폴더만 허용하고, 절대 경로·드라이브·.. 로 밖으로 나가는 값은 거부한다', () => {
-  const { php } = setup();
-  const id = php.save(proj({ docroot: ' public ' }));
-  assert.strictEqual(php.get(id).docroot, 'public');
-  assert.doesNotThrow(() => php.save({ id, docroot: 'web/public' }));
-  assert.doesNotThrow(() => php.save({ id, docroot: '' }));
-  for (const bad of ['/etc', 'C:/Windows', 'C:public', '..', '../x', 'a/../../x']) assert.throws(() => php.save({ id, docroot: bad }), /문서 루트/, bad);
-  assert.strictEqual(docrootOf('D:/dev/a', ''), 'D:/dev/a');
-  assert.strictEqual(docrootOf('D:/dev/a', 'public'), path.join('D:/dev/a', 'public'));
-  assert.throws(() => docrootOf('D:/dev/a', '../b'), /상대 경로/);
+  await assert.rejects(php.saveMemo('a', '내 메모', '옛 메모'), /먼저 바뀌었어요/);
+  assert.strictEqual(raw('a.json').memo, '처음');
 });

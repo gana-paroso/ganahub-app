@@ -103,4 +103,4 @@ async function domainsOf(root, names) {
   return res;
 }
 
-module.exports = { list, detail, saveDomains, saveMemo, domainsOf, projectDir, pool, CONFIG };
+module.exports = { list, detail, saveDomains, saveMemo, domainsOf, projectDir, pool, atomicWrite, CONFIG };

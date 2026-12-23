@@ -16,8 +16,8 @@
 | 연결 관리 | SSH / Git / Jenkins 접속 정보 등록, 연결 테스트, 저장된 비밀번호·토큰 보기·복사 |
 | DB 관리 | SSH 로 서버에 접속해 MySQL 의 Database·사용자·권한 조회, 개발용 DB 와 계정 생성(허용 IP 별 권한 부여), 삭제·회수·비밀번호 변경 |
 | IDE 관리 | IDE 프로젝트 등록과 실행(Eclipse, VS Code), 개인·공통 메모, Git(원격 확인, Pull, Commit & Push, 태그)과 Jenkins(빌드 이력, 로그, 지금 빌드) |
-| PHP 관리 | PHP 프로젝트 등록(PHP 버전, 로컬 경로, 로컬 실행 포트, Git 연동)과 VS Code로 열기, 개인·공통 메모, 소스 동기화(처음 내려받기, Pull, Commit & Push, 태그 자동 버전), 로컬 서버 실행·중지(`php -S`, 127.0.0.1 전용)와 실시간 로그 |
-| 전역 설정 | 공유폴더 접속 정보, IDE 실행 파일 목록, PHP 실행 IDE(VS Code)와 PHP 버전별 php.exe(php.ini 열기), DB 기본 허용 IP |
+| PHP 관리 | NAS 폴더의 PHP 프로젝트(JSON 파일 하나가 프로젝트 하나, `store.json` 제외) 조회: 도메인 바로가기, SFTP·DB 접속정보(비밀번호 보기·복사), 메모 수정. 등록·수정·삭제는 다른 관리 프로그램에서 해요 |
+| 전역 설정 | 공유폴더 접속 정보, IDE 실행 파일 목록, PHP 프로젝트 경로, DB 기본 허용 IP |
 
 ## 처음 사용할 때
 
@@ -27,11 +27,11 @@
 
 ## 데이터 저장 위치와 보안
 
-- 설정은 개인 PC의 `%APPDATA%\GanaHub\` 에만 저장되며, 공유폴더로 올라가지 않습니다. (공유폴더에 쓰는 것은 프로젝트의 `config.json` 하나뿐이고, 비밀번호·토큰은 들어가지 않습니다.)
-  - `global_settings.json`: 공유폴더 접속 정보, IDE 목록, PHP 실행 IDE·PHP 버전, 즐겨찾기
+- 설정은 개인 PC의 `%APPDATA%\GanaHub\` 에만 저장되며, 공유폴더로 올라가지 않습니다. (앱이 NAS에 쓰는 것은 프로젝트의 `config.json` 과 PHP 프로젝트 JSON 의 메모뿐이고, 이 PC의 비밀번호·토큰은 들어가지 않습니다.)
+  - `global_settings.json`: 공유폴더 접속 정보, IDE 목록, PHP 프로젝트 경로, 즐겨찾기
   - `connections.json`: SSH / Git / Jenkins 연결 정보
   - `ide_projects.json`: IDE 프로젝트와 개인 메모
-  - `php_projects.json`: PHP 프로젝트와 개인 메모
+
 - 비밀번호·토큰·공용 키는 **Windows DPAPI** 로 암호화해 저장합니다. 현재 Windows 로그인 계정에 묶여 있어, 다른 PC나 다른 계정에서는 풀 수 없습니다. 앱 시작 때 각 파일의 `.bak` 사본을 한 번 만들어 둡니다.
 - 연결 관리와 전역 설정의 눈 모양 버튼으로 저장된 값을 볼 수 있습니다. 화면을 공유하는 중에는 열지 마세요.
 
@@ -53,7 +53,7 @@ npm run dist             # 설치 파일 빌드 (dist 폴더)
 ```
 main.js        창 생성, 기능(IPC) 연결, 종료 처리
 preload.js     화면에 노출하는 기능(window.api)
-src/           crypto(DPAPI) store(설정 파일) settings connections ide php phpServer projects directory
+src/           crypto(DPAPI) store(설정 파일) settings connections ide php projects directory
                share(공유폴더) conntest db git jenkins updater
 ui/            화면 (HTML/CSS/JS, 글꼴 포함)
 test/          테스트

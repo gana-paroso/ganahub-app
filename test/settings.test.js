@@ -14,7 +14,7 @@ const setup = () => {
 
 test('설정이 없으면 빈 값을 돌려준다', () => {
   const { s } = setup();
-  assert.deepStrictEqual(s.get(), { share: { ip: '', name: '', id: '', hasPassword: false }, ide: [], phpIde: { exePath: '', exists: false }, php: [], dbHosts: [] });
+  assert.deepStrictEqual(s.get(), { share: { ip: '', name: '', id: '', hasPassword: false }, ide: [], phpPath: '', dbHosts: [] });
 });
 
 test('공유폴더 비밀번호는 암호화해 저장하고, 화면에는 등록 여부만 준다', () => {
@@ -60,17 +60,14 @@ test('IDE 이름·경로가 비었거나 이름이 겹치면 저장하지 않는
 });
 
 
-test('PHP 실행 IDE 와 PHP 버전을 저장하고, 이름·경로가 비었거나 겹치면 거부한다', () => {
+test('PHP 프로젝트 경로는 전체 경로만 저장하고, 비우면 해제한다', () => {
   const { s, raw } = setup();
-  s.savePhpIde(` ${__filename} `);
-  s.savePhpVersions([{ name: 'PHP 8.2', exePath: __filename }, { name: 'PHP 7.4', exePath: 'C:/none/php.exe' }]);
-  assert.strictEqual(raw().php_ide_exe, __filename);
-  assert.deepStrictEqual(s.get().phpIde, { exePath: __filename, exists: true });
-  assert.deepStrictEqual(s.get().php.map(v => [v.name, v.exists]), [['PHP 8.2', true], ['PHP 7.4', false]]);
-  assert.throws(() => s.savePhpVersions([{ name: '', exePath: 'a' }]), /비어/);
-  assert.throws(() => s.savePhpVersions([{ name: 'a', exePath: '1' }, { name: 'a', exePath: '2' }]), /같은 이름/);
-  s.savePhpIde('');
-  assert.strictEqual(s.get().phpIde.exePath, '');
+  s.savePhpPath(' \\\\nas\\share\\project ');
+  assert.strictEqual(raw().php_project_path, '\\\\nas\\share\\project');
+  assert.strictEqual(s.get().phpPath, raw().php_project_path);
+  assert.throws(() => s.savePhpPath('project'), /전체 경로/);
+  s.savePhpPath('');
+  assert.strictEqual(s.get().phpPath, '');
 });
 
 test('fileExists 는 실제 파일만 true', () => {
