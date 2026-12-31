@@ -141,6 +141,7 @@ async function clone(url, dir, auth) {
 /**
  * git add → commit → push. files 가 없으면 전체(-A), 배열이면 그 파일만 스테이징한다(빈 배열이면 add 생략).
  * 커밋할 것이 없는 것은 오류가 아니며, tag 가 있으면 현재 HEAD 에 태그만 만들어 push 한다.
+ * files 가 빈 배열이고 tag 도 없으면 이미 커밋해 둔 것을 push 만 한다.
  */
 async function commitAndPush(repo, { message, tag, files }, auth) {
   const msg = String(message || '').trim();
@@ -161,6 +162,11 @@ async function commitAndPush(repo, { message, tag, files }, auth) {
       if (p.code !== 0) return { ok: false, error: out(p) || 'git push에 실패했습니다' };
       result = [commitOut, out(p)].join('\n').trim();
     }
+  }
+  // 파일도 태그도 없으면 '푸시만' 요청이다 (커밋 뒤 push 가 실패했던 경우)
+  if (!hasChanges && !tag) {
+    const p = await runAuth(repo, ['push'], auth);
+    return p.code === 0 ? { ok: true, output: out(p) || 'push를 완료했어요' } : { ok: false, error: out(p) || 'git push에 실패했습니다' };
   }
   if (!tag) return { ok: true, output: result };
 

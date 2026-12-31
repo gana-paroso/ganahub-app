@@ -78,6 +78,16 @@ test('Commit & Push: 고른 파일만 커밋하고 나머지는 그대로 남는
   assert.strictEqual(g(other, 'log', '-1', '--format=%s').trim(), '한 파일만');
 });
 
+test('푸시만: 커밋해 두고 push 하지 않은 것을 올린다', async () => {
+  const { me, remote } = setup();
+  write(me, 'a.txt', 'A'); g(me, 'add', '-A'); g(me, 'commit', '-qm', '미푸시');
+  assert.strictEqual((await git.summary(me)).ahead, 1);
+  const r = await git.commitAndPush(me, { message: '', tag: '', files: [] });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(g(remote, 'log', '-1', '--format=%s', 'main').trim(), '미푸시');
+  assert.strictEqual((await git.summary(me)).ahead, 0);
+});
+
 test('Commit & Push: 메시지 없이 커밋하려 하면 거부한다', async () => {
   const { me } = setup();
   write(me, 'a.txt', 'A');

@@ -118,7 +118,8 @@ function gitPanel(p) {
   if (G.error) return `<section class="t-card"><div class="t-empty">${esc(G.error)}<br><button class="btn" type="button" data-a="greload">다시 읽기</button> <button class="btn" type="button" data-a="edit">수정으로 이동</button></div></section>`;
   const s = G.s, f = G.f, repo = p.gitUrl.split("/").pop().replace(/\.git$/, "");
   const behind = f && f.ok ? f.behind : s.behind, incoming = f && f.ok ? f.incoming : [], files = s.changedFiles, sel = files.filter(x => G.checked.has(x.path));
-  const sync = !s.upstream ? "원격 추적 브랜치가 없어요" : f && f.ok ? (behind ? `원격보다 ${behind}개 뒤처짐` : "최신 상태") : `${behind ? `원격보다 ${behind}개 뒤처짐` : "최신 상태"} (마지막 확인 기준)`;
+  const ahead = s.ahead, gap = [behind ? `원격보다 ${behind}개 뒤처짐` : "", ahead ? `푸시 안 한 커밋 ${ahead}개` : ""].filter(Boolean).join(" · ") || "최신 상태"; // ahead 는 작업마다 다시 읽는 요약값을 쓴다
+  const sync = !s.upstream ? "원격 추적 브랜치가 없어요" : f && f.ok ? gap : `${gap} (마지막 확인 기준)`;
   const info = `<section class="t-card t-pad"><div class="t-head"><span class="repo">${esc(repo)}<span class="ty git">${esc(nameOf(OPT.git, p.gitConn) || "Git")}</span></span><span class="t-acts"><button class="btn btn-sm" type="button" data-a="copy">URL 복사</button><button class="btn btn-sm" type="button" data-a="check">원격 변경사항 확인</button></span></div>
     <div class="t-sub num" style="margin:0 0 14px">${esc(p.gitUrl)}</div>
     <div class="repo-grid"><div><span>현재 브랜치</span><b class="num">${esc(s.branch)}</b></div><div><span>원격 동기화</span><b>${esc(sync)}</b></div><div><span>작업 트리</span><b>${s.uncommitted ? `변경 ${s.uncommitted}개` : "깨끗함"}</b></div><div><span>마지막 커밋</span><b class="num">${s.lastCommit ? `${esc(s.lastCommit.hash)} · ${esc(s.lastCommit.when.slice(5, 10))}` : "—"}</b></div></div></section>`;
@@ -129,7 +130,7 @@ function gitPanel(p) {
     : behind ? `<div class="notice"><span><b>받아올 커밋이 ${behind}개 있어요</b> Pull 실행으로 받아올 수 있어요.</span></div>`
     : f ? `<div class="notice"><span><b>이미 최신이에요</b> 받아올 커밋이 없어요.</span></div>` : `<div class="notice"><span>‘원격 변경사항 확인’을 누르면 원격의 최신 상태를 확인해요.</span></div>`}`;
   const tagHint = G.tag && G.tag.ok ? `최근 태그 ${esc(G.tag.latest)}` : "";
-  const push = `${note}<div class="pushhead"><label class="chk"><input type="checkbox" id="all"${sel.length === files.length && files.length ? " checked" : ""}> <span>전체 선택 <em class="num">${sel.length}/${files.length}</em></span></label></div>
+  const push = `${note}${ahead ? `<div class="notice" style="margin:0 0 14px"><span><b>푸시 안 한 커밋이 ${ahead}개 있어요</b> ${behind ? "Pull을 먼저 한 뒤 푸시해 주세요." : "커밋 없이 푸시만 할 수 있어요."}</span> <button class="btn btn-sm" type="button" data-a="pushonly">푸시만 하기</button></div>` : ""}<div class="pushhead"><label class="chk"><input type="checkbox" id="all"${sel.length === files.length && files.length ? " checked" : ""}> <span>전체 선택 <em class="num">${sel.length}/${files.length}</em></span></label></div>
     <div class="commits files">${files.length ? files.map((x, i) => `<label class="cm"><input type="checkbox" data-fi="${i}"${G.checked.has(x.path) ? " checked" : ""}><span class="num">${esc(x.path)}</span><i class="fs ${fsCls(x.status)}">${fsLabel[fsCls(x.status)]}</i></label>`).join("") : '<div class="t-empty">변경된 파일이 없어요.</div>'}</div>
     <div class="t-grid" style="margin-top:14px"><label class="fld">커밋 메시지<textarea class="textarea" id="cmsg" placeholder="예: CMS 관리자 화면 리디자인 반영" style="min-height:84px">${esc(G.text)}</textarea></label>
       <div class="fld"><label for="tag">Tag (선택) <em class="hint">${tagHint}</em></label><input class="input" id="tag" value="${esc(G.tagText)}" placeholder="${G.tag && G.tag.ok ? `예: ${esc(G.tag.suggestions.patch)}` : "예: v1.0.1"}" autocomplete="off">${G.tag && G.tag.ok ? `<span class="t-acts">${["patch", "minor"].map(k => `<button class="t-go" type="button" data-tag="${esc(G.tag.suggestions[k])}">${esc(G.tag.suggestions[k])}</button>`).join("")}</span>` : ""}</div></div>
@@ -392,6 +393,11 @@ $("v").addEventListener("click", async e => {
       case "copy": await api.copy(proj().gitUrl); return toast("주소를 복사했어요");
       case "check": return gitDo("원격 변경사항을 확인하는 중이에요…", async () => { G.msg = null; G.f = await api.git.check(cur); });
       case "pull": return gitDo("Pull 하는 중이에요…", async () => { const r = await api.git.pull(cur); G.msg = { ok: r.ok, text: r.ok ? r.output || "Pull을 완료했어요" : r.error }; G.f = null; });
+      case "pushonly": return gitDo("Push 하는 중이에요…", async () => {
+        const r = await api.git.push(cur, { message: "", tag: "", files: [] });
+        G.msg = { ok: r.ok, text: r.ok ? r.output : r.error };
+        if (r.ok) G.f = null;
+      });
       case "push": {
         const paths = [...G.checked], tag = G.tagText.trim();
         if (!paths.length && !tag) return toast("커밋할 파일을 선택하거나 태그를 입력해 주세요");
